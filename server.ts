@@ -22,6 +22,7 @@ export default defineFacet((host) => {
 				on: () => link.on,
 				status: () => link.status,
 				devices: () => link.devices,
+				phonePage: () => link.phonePage,
 				setOn: async ({ on }, ctx) => {
 					await ownerOnly(ctx);
 					return link.setOn({ on, thing }, ctx);

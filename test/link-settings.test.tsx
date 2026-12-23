@@ -31,6 +31,7 @@ async function open(readOnly = false) {
 	const on = standInValue<boolean>(false);
 	const status = standInValue<LinkStatus>({ state: "off" });
 	const devices = standInValue<Device[]>([PHONE]);
+	const phonePage = standInValue<string | null>("https://link.example/#pair=");
 	page = await pageStandIns(
 		{
 			tree: {
@@ -44,6 +45,7 @@ async function open(readOnly = false) {
 					on: () => on.watch(self),
 					status: () => status.watch(self),
 					devices: () => devices.watch(self),
+					phonePage: () => phonePage.watch(self),
 					setOn: async (args) => {
 						on.set(args.on);
 						status.set({ state: args.on ? "online" : "off" });
@@ -75,6 +77,18 @@ it("offers pairing only while on, and shows the command to run", async () => {
 	await screen.findByText("pi-iroh pair endpointabc.secret");
 	await user.click(screen.getByRole("switch"));
 	await waitFor(() => assert.equal(screen.queryByText(/pi-iroh pair/), null));
+});
+
+it("shows a phone's code to scan, in place of the command", async () => {
+	const { screen, user } = await open();
+	await user.click(screen.getByRole("switch"));
+	await user.click(await screen.findByRole("button", { name: "Pair a phone" }));
+	const code = await screen.findByRole("img", { name: "Pairing code for a phone" });
+	const shown = code.closest("[data-iroh-link-phone]");
+	assert.equal(shown?.getAttribute("data-iroh-link-phone"), "https://link.example/#pair=endpointabc.secret");
+	await user.click(screen.getByRole("button", { name: "Pair a device" }));
+	await screen.findByText("pi-iroh pair endpointabc.secret");
+	assert.equal(screen.queryByRole("img", { name: "Pairing code for a phone" }), null);
 });
 
 it("removes a device after asking", async () => {

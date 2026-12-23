@@ -15,19 +15,21 @@ import {
 	useMessages,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
+import { QrCode } from "@earendil-works/pi-roam/v1/web/things";
 import { useState } from "react";
 import type { LinkKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** What the part reads: its registration's `read` (`web.tsx`). */
-export const SETTINGS_READ = ["on", "status", "devices"] as const;
+export const SETTINGS_READ = ["on", "status", "devices", "phonePage"] as const;
 
 export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkKind, typeof SETTINGS_READ>) {
-	const { on, status, devices } = held.data;
+	const { on, status, devices, phonePage } = held.data;
 	const manage = readOnly ? undefined : held.can.manage;
 	const action = useAction(held);
 	const { t } = useMessages(messages);
 	const [command, setCommand] = useState<string>();
+	const [phone, setPhone] = useState<{ readonly url: string; readonly until: string }>();
 	const [copied, setCopied] = useState(false);
 	const running = status.state === "local" || status.state === "online";
 	const pair = () =>
@@ -35,7 +37,16 @@ export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkK
 			if (manage === undefined) return;
 			const { code } = await manage.pair({}, ctx);
 			setCopied(false);
+			setPhone(undefined);
 			setCommand(`pi-iroh pair ${code}`);
+		});
+	const pairPhone = (page: string) =>
+		action.run(async (ctx) => {
+			if (manage === undefined) return;
+			const { code, expiresAt } = await manage.pair({}, ctx);
+			setCommand(undefined);
+			const until = new Date(expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+			setPhone({ url: page + code, until });
 		});
 	return (
 		<Stack align="stretch" gap="small" data-iroh-link="">
@@ -52,6 +63,7 @@ export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkK
 							? undefined
 							: (next) => {
 									setCommand(undefined);
+									setPhone(undefined);
 									void action.run((ctx) => manage.setOn({ on: next }, ctx));
 								}
 					}
@@ -93,6 +105,22 @@ export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkK
 				<Button hierarchy="secondary" data-iroh-link-pair="" pending={action.pending} onClick={() => void pair()}>
 					{t("pair")}
 				</Button>
+			) : null}
+			{manage !== undefined && running && phonePage !== null ? (
+				<Button
+					hierarchy="secondary"
+					data-iroh-link-pair-phone=""
+					pending={action.pending}
+					onClick={() => void pairPhone(phonePage)}
+				>
+					{t("pairPhone")}
+				</Button>
+			) : null}
+			{phone !== undefined && running ? (
+				<Stack align="start" gap="small" data-iroh-link-phone={phone.url}>
+					<RowNote>{t("phoneHelp", phone.until)}</RowNote>
+					<QrCode label={t("phoneCode")} text={phone.url} />
+				</Stack>
 			) : null}
 			{command !== undefined && running ? (
 				<Stack align="stretch" gap="small">

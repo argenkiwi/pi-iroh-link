@@ -1,7 +1,7 @@
 // The Iroh link (`leandro.iroh-link.link`), one per Pi: its switch, how it stands, its paired devices. People's alone
 // (no agent holds it), and every change is an owner's, since a paired device comes in as the owner.
 
-import { arr, bool, EpochMs, method, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-roam/v1";
+import { arr, bool, EpochMs, method, nul, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { irohLinkPlugin } from "./plugin.ts";
 
@@ -26,12 +26,15 @@ export type LinkStatus = Static<typeof LinkStatus>;
 /** A one-time pairing code and when it ends. */
 export const PairingCode = obj({ code: str(), expiresAt: EpochMs });
 
+/** Where a phone pairs: the link page's address up to the pairing code, which goes at its end; `null`: none is set. */
+export const PhonePage = union([str(), nul()]);
+
 /** The Iroh link. */
 export const LinkKind = irohLinkPlugin.thing("link", {
 	version: 1,
 	seed: { name: "Iroh link", input: {} },
 	input: obj({}),
-	state: { on: bool(), status: LinkStatus, devices: arr(Device, { max: DEVICES_MAX }) },
+	state: { on: bool(), status: LinkStatus, devices: arr(Device, { max: DEVICES_MAX }), phonePage: PhonePage },
 	methods: {
 		/** Turns the link on or off; off closes every connection. */
 		setOn: method(obj({ on: bool() })),
@@ -44,7 +47,7 @@ export const LinkKind = irohLinkPlugin.thing("link", {
 		manage: {
 			label: messages.message("tickManage"),
 			for: "people",
-			gives: ["on", "status", "devices", "setOn", "pair", "remove"],
+			gives: ["on", "status", "devices", "phonePage", "setOn", "pair", "remove"],
 		},
 	},
 });

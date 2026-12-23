@@ -26,7 +26,8 @@ import {
 import { Http, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { RelayedIdentities, SignInFlow, SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { DEVICES_MAX, Device, DeviceId, LinkStatus, PairingCode } from "./contract.ts";
+import { DEVICES_MAX, Device, DeviceId, LinkStatus, PairingCode, PhonePage } from "./contract.ts";
+import { linkPage } from "./host/marks.mjs";
 import type { Start } from "./host/peer.mjs";
 import { messages } from "./messages.ts";
 import { irohLinkPlugin } from "./plugin.ts";
@@ -58,6 +59,7 @@ export const Link = irohLinkPlugin.local("link-state", {
 		on: bool(),
 		status: LinkStatus,
 		devices: arr(Device),
+		phonePage: PhonePage,
 		/** Turns the link on or off; the endpoint's key is kept for `thing`. */
 		setOn: method(obj({ on: bool(), thing: ThingId })),
 		pair: method(obj({}), PairingCode),
@@ -225,6 +227,7 @@ export function serveLink(host: FacetHost<PiRoamPrincipal>): void {
 			devices: self.derive([stored, connected], ([{ devices }, now]) =>
 				devices.map((device) => ({ ...device, connected: now.includes(device.id) })),
 			),
+			phonePage: self.derive([stored], () => phonePage()),
 			setOn: async ({ on: next, thing }, ctx) => {
 				let made: { thing: ThingId; token: string } | undefined;
 				if (next && stored.value.key === null) {
@@ -265,6 +268,14 @@ export function serveLink(host: FacetHost<PiRoamPrincipal>): void {
 	contribute(host, irohLinkPlugin.id("holder"), (self) => {
 		self.get(Link, {});
 	});
+}
+
+/** The link page's address up to the pairing code (`PhonePage`); a browser reaches the Pi through a relay alone. */
+function phonePage(): string | null {
+	const page = linkPage();
+	const relays = process.env.PI_IROH_RELAYS ?? "";
+	if (page === undefined || relays === "off") return null;
+	return `${page}/#${relays === "" ? "" : `relays=${encodeURIComponent(relays)}&`}pair=`;
 }
 
 /** What the thing says when no Node here can run iroh. */
