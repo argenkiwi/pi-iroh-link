@@ -1,0 +1,114 @@
+// The link's Settings part: its switch and how it stands, the paired devices, and a one-time command pairing another.
+
+import { Button, IconButton, Stack, Text } from "@earendil-works/elanor-react";
+import {
+	CloseIcon,
+	ConfirmPopover,
+	ErrorLine,
+	PublicIcon,
+	RowHeading,
+	RowList,
+	RowNote,
+	SwitchRow,
+	type ThingSettingsProps,
+	useAction,
+	useMessages,
+	ValueRow,
+} from "@earendil-works/pi-roam/v1/web";
+import { useState } from "react";
+import type { LinkKind } from "./contract.ts";
+import { messages } from "./messages.ts";
+
+/** What the part reads: its registration's `read` (`web.tsx`). */
+export const SETTINGS_READ = ["on", "status", "devices"] as const;
+
+export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkKind, typeof SETTINGS_READ>) {
+	const { on, status, devices } = held.data;
+	const manage = readOnly ? undefined : held.can.manage;
+	const action = useAction(held);
+	const { t } = useMessages(messages);
+	const [command, setCommand] = useState<string>();
+	const [copied, setCopied] = useState(false);
+	const running = status.state === "local" || status.state === "online";
+	const pair = () =>
+		action.run(async (ctx) => {
+			if (manage === undefined) return;
+			const { code } = await manage.pair({}, ctx);
+			setCopied(false);
+			setCommand(`pi-iroh pair ${code}`);
+		});
+	return (
+		<Stack align="stretch" gap="small" data-iroh-link="">
+			<RowNote>{t("help")}</RowNote>
+			<RowList>
+				<SwitchRow
+					checked={on}
+					data={{ "data-iroh-link-on": "" }}
+					description={status.state === "failed" ? t("failed", status.detail ?? "") : t(status.state)}
+					disabled={action.pending}
+					label={t("switch")}
+					onChange={
+						manage === undefined
+							? undefined
+							: (next) => {
+									setCommand(undefined);
+									void action.run((ctx) => manage.setOn({ on: next }, ctx));
+								}
+					}
+				/>
+			</RowList>
+			<RowNote>{t("ownerNote")}</RowNote>
+			<RowHeading>{t("devices")}</RowHeading>
+			{devices.length === 0 ? <RowNote>{t("none")}</RowNote> : null}
+			<RowList>
+				{devices.map(({ id, name, connected }) => (
+					<ValueRow
+						key={id}
+						data={{ "data-iroh-link-device": id }}
+						Icon={PublicIcon}
+						label={name}
+						description={`${t(connected ? "connected" : "notConnected")} · ${id.slice(0, 10)}`}
+						control={
+							manage === undefined ? undefined : (
+								<ConfirmPopover
+									data={{ "data-iroh-link-remove": id }}
+									trigger={
+										<IconButton aria-label={t("remove", name)} semantic="negative">
+											<CloseIcon />
+										</IconButton>
+									}
+									title={t("removeTitle", name)}
+									text={t("removeText")}
+									act={t("removeAct")}
+									onConfirm={async (ctx) => {
+										await manage.remove({ device: id }, ctx);
+									}}
+								/>
+							)
+						}
+					/>
+				))}
+			</RowList>
+			{manage !== undefined && running ? (
+				<Button hierarchy="secondary" data-iroh-link-pair="" pending={action.pending} onClick={() => void pair()}>
+					{t("pair")}
+				</Button>
+			) : null}
+			{command !== undefined && running ? (
+				<Stack align="stretch" gap="small">
+					<RowNote>{t("pairHelp")}</RowNote>
+					<Text data-iroh-link-command="" style={{ overflowWrap: "anywhere" }}>
+						{command}
+					</Text>
+					<Button
+						hierarchy="secondary"
+						onClick={() => void navigator.clipboard.writeText(command).then(() => setCopied(true))}
+					>
+						{t(copied ? "copied" : "copy")}
+					</Button>
+				</Stack>
+			) : null}
+			<ErrorLine text={action.error} />
+		</Stack>
+	);
+}

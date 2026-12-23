@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "leandro.iroh-link",
+	"version": "0.1.0",
+	"title": "Iroh link",
+	"description": "Opens this Pi from your other devices over a peer-to-peer iroh connection."
+}
