@@ -1,5 +1,5 @@
-// The link itself (`Link`, server code of this plugin only): the switch, the paired devices, and the iroh endpoint
-// that runs while the switch is on. A device pairs with a one-time code; from then on its key is what lets it in.
+// The link itself (`Link`, server code of this plugin only): the switch, the paired devices, and the iroh process
+// (`process.ts`) that runs while the switch is on. A device pairs with a one-time code; from then on its key is what lets it in.
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -26,13 +26,12 @@ import {
 import { Http, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { RelayedIdentities, SignInFlow, SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
-import iroh, { type Connection, type Endpoint, type Incoming, type WatchHandle } from "@number0/iroh";
-import { serveDevice, within } from "./bridge.ts";
 import { DEVICES_MAX, Device, DeviceId, LinkStatus, PairingCode } from "./contract.ts";
+import type { Start } from "./host/peer.mjs";
 import { messages } from "./messages.ts";
 import { irohLinkPlugin } from "./plugin.ts";
+import { type IrohProcess, NoNode, startIroh } from "./process.ts";
 import { DEVICE_PROVIDER, DeviceSignIn, LinkRelay } from "./relay.ts";
-import { LINK_ALPN, NOT_PAIRED, PAIR_ALPN, readFrame, relayMode, writeFrame } from "./wire.mjs";
 
 /**
  * The switch, the endpoint key's token in Secrets and the thing it is bound to (`null`: none yet), the UDP port it first
@@ -74,9 +73,6 @@ const PAIRING_MS = 10 * 60_000;
 /** Wrong codes one pairing code survives. */
 const PAIRING_TRIES = 5;
 
-/** How long a new connection may take to finish its handshake or its pairing. */
-const HANDSHAKE_MS = 15_000;
-
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 60_000;
 
@@ -91,9 +87,9 @@ export function serveLink(host: FacetHost<PiRoamPrincipal>): void {
 		const secrets = self.get(Secrets, {});
 		const signInFlow = self.get(SignInFlow, {});
 		const status = self.writable<LinkStatus>({ state: "off" });
+		/** The devices connected now, once per connection. */
 		const connected = self.writable<readonly string[]>([]);
-		const open = new Map<string, Set<Connection>>();
-		let endpoint: Endpoint | undefined;
+		let running: IrohProcess | undefined;
 		let pairing: Pairing | undefined;
 
 		const isPaired = (device: string) => stored.value.devices.some(({ id }) => id === device);
@@ -103,41 +99,17 @@ export function serveLink(host: FacetHost<PiRoamPrincipal>): void {
 		self.contribute(SignInProviders, DeviceSignIn);
 		const port = () => runtime.value.listening()?.port;
 
-		/** Serves a paired device's connection until it closes; closes any other's. */
-		const link = async (connection: Connection) => {
-			const device = connection.remoteId().toString();
-			// Checked and recorded in one step, so a removal either refuses the connection or finds and closes it.
-			if (!isPaired(device)) return connection.close(1n, Buffer.from(NOT_PAIRED));
-			const theirs = open.get(device) ?? new Set();
-			open.set(device, theirs.add(connection));
-			connected.set([...open.keys()]);
-			try {
-				await serveDevice(connection, device, relay, port);
-			} finally {
-				theirs.delete(connection);
-				if (theirs.size === 0 && open.get(device) === theirs) open.delete(device);
-				connected.set([...open.keys()]);
-			}
-		};
-
-		/** Pairs the device on `connection` when it sends the current code, which is then used up. */
-		const pairWith = async (connection: Connection, ctx: Context) => {
-			const { send, recv } = await connection.acceptBi();
-			const asked = await readFrame(recv);
+		/** Pairs `device` when it sent the current code, which is then used up; what to answer it. */
+		const pairDevice = async (device: string, asked: unknown, ctx: Context) => {
 			const reason = checkValue(PairRequest, asked);
 			const { secret, name } = reason === undefined ? (asked as { secret: string; name: string }) : NO_REQUEST;
-			if (!taken(secret)) {
-				await writeFrame(send, { paired: false });
-				return send.finish();
-			}
-			const id = connection.remoteId().toString();
+			if (!taken(secret)) return { paired: false };
 			await stored.change((draft) => {
-				const others = draft.devices.filter((each) => each.id !== id);
+				const others = draft.devices.filter((each) => each.id !== device);
 				if (others.length >= DEVICES_MAX) throw new Error("iroh-link: too many paired devices");
-				draft.devices = [...others, { id, name: oneLine(name), pairedAt: Date.now() as EpochMs }];
+				draft.devices = [...others, { id: device, name: oneLine(name), pairedAt: Date.now() as EpochMs }];
 			}, ctx);
-			await writeFrame(send, { paired: true, name: runtime.value.machine.hostname });
-			await send.finish();
+			return { paired: true, name: runtime.value.machine.hostname };
 		};
 
 		/** Whether `secret` is the current pairing code's: right, it is used up; wrong too often or too late, ended. */
@@ -154,89 +126,75 @@ export function serveLink(host: FacetHost<PiRoamPrincipal>): void {
 			return true;
 		};
 
-		const admit = async (incoming: Incoming, ctx: Context) => {
-			const connection = await within(
-				HANDSHAKE_MS,
-				incoming.accept().then((accepting) => accepting.connect()),
-			);
-			if (!Buffer.from(connection.alpn()).equals(PAIR_ALPN)) return link(connection);
-			try {
-				await within(HANDSHAKE_MS, pairWith(connection, ctx));
-				// The device closes once it read the answer.
-				await within(HANDSHAKE_MS, connection.closed());
-			} finally {
-				connection.close(0n, Buffer.from("done"));
-			}
-		};
-
 		/** The endpoint's secret key, kept in Secrets: the Pi's address stays the same across restarts. */
-		const secretKey = async (ctx: Context): Promise<Uint8Array> => {
+		const secretKey = async (ctx: Context): Promise<string> => {
 			const { key } = stored.value;
 			if (key === null) throw new Error("iroh-link: no key kept");
-			return withSecret(secrets, key, (bytes) => Uint8Array.from(bytes), ctx);
+			return withSecret(secrets, key, (bytes) => Buffer.from(bytes).toString("hex"), ctx);
 		};
 
-		/** Runs one endpoint until `signal` aborts; throws when it can't start or stops by itself. */
-		const runEndpoint = async (signal: AbortSignal, ctx: Context) => {
-			const running = await bindEndpoint(await secretKey(ctx), stored.value.port);
-			const stop = () => void running.close().catch(() => {});
+		/** Runs one iroh process until `signal` aborts; throws when it can't start or ends by itself. */
+		const runIroh = async (signal: AbortSignal, ctx: Context) => {
+			let online = false;
+			let started = false;
+			const show = () => {
+				const state = online ? "online" : "local";
+				if (started && !signal.aborted && status.value.state !== state) status.set({ state });
+			};
+			const iroh = await startIroh({
+				port,
+				status: (now: boolean) => {
+					online = now;
+					show();
+				},
+				// Checked and counted in one step: a removal later tells the process to drop the device.
+				admit: (device: string) => {
+					if (!isPaired(device)) return false;
+					connected.set([...connected.value, device]);
+					return true;
+				},
+				gone: (device: string) => {
+					const at = connected.value.indexOf(device);
+					if (at >= 0) connected.set(connected.value.toSpliced(at, 1));
+				},
+				pair: ({ device, asked }: { device: string; asked: unknown }) => pairDevice(device, asked, ctx),
+			});
+			const stop = () => void iroh.end();
 			signal.addEventListener("abort", stop, { once: true });
-			let watch: WatchHandle | undefined;
 			try {
 				if (signal.aborted) return;
-				const bound = Number(
-					running
-						.boundSockets()
-						.find((each) => !each.startsWith("["))
-						?.split(":")
-						.at(-1) ?? 0,
-				);
+				const start: Start = { key: await secretKey(ctx), port: stored.value.port, secret: relay.secret };
+				const bound = (await iroh.call("start", start)) as number;
 				// The first port stays the one to come back to.
 				if (stored.value.port === 0)
 					await stored.change((draft) => {
 						draft.port = bound;
 					}, ctx);
-				endpoint = running;
-				// The watcher only says when to look: its callback's arguments are not what its types say, and an error thrown
-				// in it would end Pi's whole server.
-				const show = () => {
-					if (endpoint !== running || running.isClosed()) return;
-					try {
-						const online = running.homeRelayStatus().some(({ isConnected }) => isConnected);
-						const state = online ? "online" : "local";
-						if (status.value.state !== state) status.set({ state });
-					} catch (error) {
-						reportError("iroh-link: the relay's status", error, ctx);
-					}
-				};
+				running = iroh;
+				started = true;
 				show();
-				watch = running.watchHomeRelay(show);
-				for (;;) {
-					const incoming = await running.acceptNext();
-					if (incoming === null) break;
-					// A stranger's failed handshake is no news: anyone may try.
-					void admit(incoming, ctx).catch(() => {});
-				}
-				if (!signal.aborted) throw new Error("iroh-link: the endpoint closed");
+				await iroh.ended;
+				if (!signal.aborted) throw new Error("iroh-link: the iroh process ended");
 			} finally {
 				signal.removeEventListener("abort", stop);
-				endpoint = undefined;
+				running = undefined;
 				pairing = undefined;
-				await watch?.stop().catch(() => {});
-				await running.close().catch(() => {});
+				await iroh.end();
+				if (connected.value.length > 0 && !ctx.abortSignal?.aborted) connected.set([]);
 			}
 		};
 
-		/** Keeps an endpoint running until `signal` aborts, trying again after a failure. */
+		/** Keeps an iroh process running until `signal` aborts, trying again after a failure. */
 		const keep = async (signal: AbortSignal, ctx: Context) => {
 			for (let wait = RETRY_MIN_MS; !signal.aborted; wait = Math.min(wait * 2, RETRY_MAX_MS)) {
 				status.set({ state: "starting" });
 				try {
-					await runEndpoint(signal, ctx);
+					await runIroh(signal, ctx);
 				} catch (error) {
 					if (signal.aborted) return;
-					reportError("iroh-link: the endpoint", error, ctx);
-					status.set({ state: "failed", detail: error instanceof Error ? error.message : String(error) });
+					reportError("iroh-link: the iroh process", error, ctx);
+					const why = error instanceof Error ? error.message : String(error);
+					status.set({ state: "failed", detail: error instanceof NoNode ? NO_NODE : why });
 					await sleep(wait, undefined, { signal }).catch(() => {});
 				}
 			}
@@ -270,7 +228,8 @@ export function serveLink(host: FacetHost<PiRoamPrincipal>): void {
 			setOn: async ({ on: next, thing }, ctx) => {
 				let made: { thing: ThingId; token: string } | undefined;
 				if (next && stored.value.key === null) {
-					const key = Uint8Array.from(iroh.SecretKey.generate().toBytes());
+					// Any 32 random bytes are an iroh (ed25519) secret key.
+					const key = Uint8Array.from(randomBytes(32));
 					made = { thing, token: await secrets.put({ thing, value: key }, ctx) };
 					key.fill(0);
 				}
@@ -282,21 +241,22 @@ export function serveLink(host: FacetHost<PiRoamPrincipal>): void {
 				return null;
 			},
 			pair: async (_args, _ctx) => {
-				if (endpoint === undefined)
+				if (running === undefined)
 					throw invalid("args", "iroh-link: turned off", { message: messages.message("turnOnFirst") });
 				if (stored.value.devices.length >= DEVICES_MAX)
 					throw invalid("args", "iroh-link: too many devices", { message: messages.message("tooMany") });
+				const ticket = await running.call("ticket");
 				const secret = randomBytes(16);
 				const expiresAt = Date.now() + PAIRING_MS;
 				pairing = { secret, expiresAt, tries: 0 };
-				const ticket = iroh.EndpointTicket.fromAddr(endpoint.addr()).toString();
 				return { code: `${ticket}.${secret.toString("base64url")}`, expiresAt: expiresAt as EpochMs };
 			},
 			remove: async ({ device }, ctx) => {
 				await stored.change((draft) => {
 					draft.devices = draft.devices.filter(({ id }) => id !== device);
 				}, ctx);
-				for (const connection of open.get(device) ?? []) connection.close(1n, Buffer.from(NOT_PAIRED));
+				// Its process gone meanwhile, so are its connections.
+				await running?.call("drop", device).catch(() => {});
 				await signInFlow.revokeIdentity({ provider: DEVICE_PROVIDER, subject: device }, ctx);
 				return null;
 			},
@@ -307,30 +267,8 @@ export function serveLink(host: FacetHost<PiRoamPrincipal>): void {
 	});
 }
 
-/**
- * An endpoint with secret key `key` (cleared after) on UDP port `port`, or on another while that one is taken: iroh's
- * Node objects hold a closed endpoint's port until they are garbage-collected, so turning the link off and on may move
- * it until Pi restarts. Devices find it again through a relay.
- */
-async function bindEndpoint(key: Uint8Array, port: number): Promise<Endpoint> {
-	const bind = (at: number) => {
-		const builder = iroh.Endpoint.builder();
-		builder.applyN0();
-		builder.secretKey(key);
-		builder.alpns([LINK_ALPN, PAIR_ALPN]);
-		builder.relayMode(relayMode(iroh));
-		if (at !== 0) builder.bindAddr(`0.0.0.0:${at}`);
-		return builder.bind();
-	};
-	try {
-		return await bind(port).catch((error) => {
-			if (port === 0) throw error;
-			return bind(0);
-		});
-	} finally {
-		key.fill(0);
-	}
-}
+/** What the thing says when no Node here can run iroh. */
+const NO_NODE = "install Node 26 on this machine, or set PI_IROH_NODE to its path";
 
 /** What a malformed pairing request counts as: a wrong code. */
 const NO_REQUEST = { secret: "", name: "" } as const;

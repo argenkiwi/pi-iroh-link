@@ -12,7 +12,9 @@ The **host** is the machine your Pi runs on. A **client** is any other computer 
 
 ## Host: the machine running Pi
 
-You need Pi Roam 1.11 or newer, Node 26.15.1 or newer with npm, and access to this repository.
+You need Pi Roam 1.10 or newer (the desktop app or npm's), Node 26.15.1 or newer with npm, and access to this
+repository. The app has a Node of its own, but macOS lets that one load no iroh: the plugin runs iroh in a small process
+under the Node you installed.
 
 1. Get the plugin and its one dependency:
 
@@ -78,6 +80,7 @@ kept from then on, and `--name <name>` what the host calls this computer.
 | "The Pi refused the code" | It was used, replaced or is over 10 minutes old: press **Pair a device** again. |
 | "The Pi did not answer in time" | Check that Pi is running, its machine is awake and the link is on. |
 | "The Pi no longer knows this device" | It was removed on the host: pair it again. |
+| "install Node 26 on this machine…" | The host found no Node that loads iroh. Install it (Homebrew's is found by itself), or start Pi with `PI_IROH_NODE` set to its full path. |
 | `EADDRINUSE` | Another program has the port: pair again with `--port <n>`. |
 
 ## Security
@@ -86,7 +89,7 @@ kept from then on, and `--name <name>` what the host calls this computer.
   Whoever has that file has your Pi: remove the device in Pi's Settings when it is lost.
 - While `pi-iroh connect` runs, **any user or program on that device** can open its address and sign in as you. Don't
   run it on a shared computer.
-- Requests are marked as relayed before they reach Pi (`relay.ts`), so Pi never takes them for local ones, and a sign-in
+- Requests are marked as relayed before they reach Pi (`host/marks.mjs`, `relay.ts`), so Pi never takes them for local ones, and a sign-in
   made through the link works only for its device.
 - Removing a device closes its connections and ends its sign-ins at once. Only an owner may turn the link on, pair or
   remove; agents can't hold it.
@@ -99,9 +102,8 @@ kept from then on, and `--name <name>` what the host calls this computer.
 own ([iroh-relay](https://github.com/n0-computer/iroh/tree/main/iroh-relay)); `off`, none, for devices that reach each
 other directly.
 
-With `off`, a device knows only the address it was paired at. The Pi keeps its UDP port across restarts, but turning the
-link off and on, or applying a new version of the plugin, may move it until Pi restarts (iroh's Node binding holds a
-closed port). With relays this doesn't matter.
+With `off`, a device knows only the address it was paired at: pair it again if the Pi's machine gets another. The Pi
+keeps its UDP port.
 
 ## Limits
 

@@ -9,9 +9,8 @@ import { type AddressInfo, connect } from "node:net";
 import { after, before, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import iroh, { type Connection, type Endpoint } from "@number0/iroh";
-import { serveDevice } from "../bridge.ts";
 import { Connector } from "../connector/connector.mjs";
-import { LinkRelay } from "../relay.ts";
+import { serveDevice } from "../host/bridge.mjs";
 import { LINK_ALPN, readFrame, writeFrame } from "../wire.mjs";
 
 process.env.PI_IROH_RELAYS = "off";
@@ -68,12 +67,12 @@ before(async () => {
 		return builder.bind();
 	};
 	host = await bind();
-	const relay = new LinkRelay(() => true);
+	const served = { secret: randomBytes(32).toString("hex"), port: async () => piPort };
 	void (async () => {
 		for (let next = await host.acceptNext(); next !== null; next = await host.acceptNext()) {
 			const connection = await (await next.accept()).connect();
 			accepted.push(connection);
-			void serveDevice(connection, connection.remoteId().toString(), relay, () => piPort);
+			void serveDevice(connection, connection.remoteId().toString(), served);
 		}
 	})();
 	const ticket = iroh.EndpointTicket.fromAddr(host.addr()).toString();
@@ -154,7 +153,8 @@ it("drops marks, forwarded headers and cookies a device sends, and Pi's cookies"
 });
 
 it("comes back by itself after the connection drops", async () => {
-	accepted[0]?.close(9n, Buffer.from("dropped"));
+	const own = device.id().toString();
+	accepted.find((each) => each.remoteId().toString() !== own)?.close(9n, Buffer.from("dropped"));
 	await sleep(1_500);
 	assert.equal((await fetch(`${base}/headers`)).status, 200);
 	assert.equal(accepted.length, 3, "the connector's, the hand-driven one's, and the new one");

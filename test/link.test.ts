@@ -31,6 +31,7 @@ type Manage = WithTicks<typeof LinkKind.contract, ["manage"]>;
 async function installed(): Promise<string> {
 	const from = fileURLToPath(new URL("../", import.meta.url));
 	const to = join(await mkdtemp(join(tmpdir(), "iroh-link-")), "iroh-link");
+	await cp(join(from, "host"), join(to, "host"), { recursive: true });
 	for (const name of await readdir(from))
 		if (/\.(ts|tsx|mjs)$/.test(name) || name === "package.json" || name === "plugin.json")
 			await cp(join(from, name), join(to, name));
@@ -164,19 +165,18 @@ it("signs a paired device in as the owner, back after the link was off, and out 
 		await until(link.status, ({ state: now }) => now === "off", within("off", ctx));
 	});
 	assert.equal((await fetch(base + SIGN_IN)).status, 502, "nothing gets through while off");
-	await connector.close();
 	await turnOn();
-	// Still paired. Without a relay it needs the Pi's new address (link.ts, `bindEndpoint`): here, a new code's.
-	const code = await newCode();
-	const back = await connected({ ...state, host: code.slice(0, code.lastIndexOf(".")) });
-	const again = await signIn(back.base);
+	await managing(me, (link, ctx) =>
+		until(link.devices, (all) => all.some((d) => d.id === id && d.connected), within("back", ctx)),
+	);
+	const again = await signIn(base);
 	assert.equal(again.status, 200);
-	const left = await signOut(back.base, again.token);
+	const left = await signOut(base, again.token);
 	assert.deepEqual(await left.json(), { leave: "/__pi-iroh/signed-out" });
 
 	await managing(me, (link, ctx) => link.remove({ device: id }, ctx));
-	assert.match(await back.connector.ended, /no longer knows/);
-	assert.equal((await fetch(back.base + SIGN_IN)).status, 502);
+	assert.match(await connector.ended, /no longer knows/);
+	assert.equal((await fetch(base + SIGN_IN)).status, 502);
 	const local = `http://127.0.0.1:${t.port}`;
 	assert.equal((await signOut(local, token)).status, 401, "its sign-in ended everywhere");
 });
