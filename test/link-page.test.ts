@@ -218,15 +218,22 @@ it("stands in for sandboxed frames, writing the page's policy ahead of all it ho
 type Asked = { method: string; path: string; headers: [string, string][] };
 
 /** The service worker with one tab holding the connection, whose Pi answers with `pi`. */
-async function worker(pi: (asked: Asked) => { status?: number; headers?: Record<string, string>; body?: string }) {
+async function worker(
+	pi: (asked: Asked) => { status?: number; headers?: Record<string, string>; body?: string },
+	{ visible = false, tabbed = true } = {},
+) {
 	const heard: Record<string, (event: unknown) => void> = {};
 	const kept = new Map<string, Map<string, Response>>();
 	const asked: Asked[] = [];
 	const keyOf = (key: string | Request) => new URL(typeof key === "string" ? key : key.url, HERE).href;
+	const told: unknown[] = [];
 	const tab = (holds: boolean) => ({
+		visibilityState: visible ? "visible" : "hidden",
+		focus: async () => void told.push("focus"),
 		id: holds ? "holder" : "other",
 		frameType: "top-level",
-		postMessage: (message: { link: string; head: Asked }, [port]: [MessagePort]) => {
+		postMessage: (message: { link: string; head: Asked }, [port]: [MessagePort?] = []) => {
+			if (port === undefined) return void told.push(message);
 			if (message.link === "holds") return port.postMessage(holds);
 			assert.ok(holds, "asked of the tab that holds the connection");
 			asked.push(message.head);
@@ -236,13 +243,23 @@ async function worker(pi: (asked: Asked) => { status?: number; headers?: Record<
 			port.postMessage({ status, headers: Object.entries(headers) });
 		},
 	});
-	const tabs = [tab(false), tab(true)];
+	const tabs = tabbed ? [tab(false), tab(true)] : [];
+	const shown: { title: string; body: string; data: unknown }[] = [];
+	const opened: string[] = [];
 	const self = {
 		addEventListener: (type: string, on: (event: unknown) => void) => {
 			heard[type] = on;
 		},
 		location: new URL(`${HERE}/sw.js`),
-		clients: { matchAll: async () => tabs, get: async (id: string) => tabs.find((each) => each.id === id) },
+		clients: {
+			matchAll: async () => tabs,
+			get: async (id: string) => tabs.find((each) => each.id === id),
+			openWindow: async (url: string) => void opened.push(url),
+		},
+		registration: {
+			showNotification: async (title: string, { body, data }: { body: string; data: unknown }) =>
+				void shown.push({ title, body, data }),
+		},
 	};
 	const caches = {
 		open: async (name: string) => {
@@ -279,7 +296,13 @@ async function worker(pi: (asked: Asked) => { status?: number; headers?: Record<
 		await Promise.all(work);
 		return { text, response: await answer };
 	};
-	return { get, asked };
+	/** Tells the worker of an event and waits for its work. */
+	const tell = async (type: string, event: object) => {
+		const work: Promise<unknown>[] = [];
+		heard[type]?.({ ...event, waitUntil: (given: Promise<unknown>) => work.push(given) });
+		await Promise.all(work);
+	};
+	return { get, asked, tell, shown, opened, told };
 }
 
 it("answers the top document and its own files itself, and asks the Pi for the rest", async () => {
@@ -321,4 +344,29 @@ it("puts the shim first in Pi's own pages alone", async () => {
 		`<!doctype html><html lang=en><head>${shim}<script nonce=n>1</script>`,
 	);
 	assert.equal((await get("/file", {}, "iframe")).text, html);
+});
+
+const PUSHED = { data: { json: () => ({ session: "s/1", name: "Fix it", how: "finished" }) } };
+const tapped = { notification: { close: () => {}, data: { session: "s/1" } } };
+
+it("shows a pushed notification unless Pi is on screen, and a tap opens its session", async () => {
+	const nothing = () => ({});
+	const away = await worker(nothing);
+	await away.tell("push", PUSHED);
+	assert.deepEqual(JSON.parse(JSON.stringify(away.shown)), [
+		{ title: "Fix it", body: "Finished, or waiting for you", data: { session: "s/1" } },
+	]);
+	await away.tell("notificationclick", tapped);
+	assert.deepEqual(JSON.parse(JSON.stringify(away.told)), [{ link: "open", session: "s/1" }, "focus"]);
+	assert.deepEqual(away.opened, []);
+
+	const looking = await worker(nothing, { visible: true });
+	await looking.tell("push", PUSHED);
+	assert.deepEqual(looking.shown, []);
+
+	const closed = await worker(nothing, { tabbed: false });
+	await closed.tell("push", PUSHED);
+	assert.equal(closed.shown.length, 1);
+	await closed.tell("notificationclick", tapped);
+	assert.deepEqual(closed.opened, ["/#open=s%2F1"]);
 });

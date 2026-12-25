@@ -1,4 +1,4 @@
-// The link's Settings part: its switch and how it stands, the paired devices, and a one-time command pairing another.
+// The link's Settings part: its switch and how it stands, the notifications, the paired devices, and a one-time command pairing another.
 
 import { Button, IconButton, Stack, Text } from "@earendil-works/elanor-react";
 import {
@@ -19,12 +19,13 @@ import { QrCode } from "@earendil-works/pi-roam/v1/web/things";
 import { useState } from "react";
 import type { LinkKind } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { NotifySettings } from "./notify-settings.tsx";
 
 /** What the part reads: its registration's `read` (`web.tsx`). */
-export const SETTINGS_READ = ["on", "status", "devices", "phonePage"] as const;
+export const SETTINGS_READ = ["on", "status", "devices", "phonePage", "notify"] as const;
 
 export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkKind, typeof SETTINGS_READ>) {
-	const { on, status, devices, phonePage } = held.data;
+	const { on, status, devices, phonePage, notify } = held.data;
 	const manage = readOnly ? undefined : held.can.manage;
 	const action = useAction(held);
 	const { t } = useMessages(messages);
@@ -70,6 +71,7 @@ export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkK
 				/>
 			</RowList>
 			<RowNote>{t("ownerNote")}</RowNote>
+			<NotifySettings action={action} manage={manage} notify={notify} />
 			<RowHeading>{t("devices")}</RowHeading>
 			{devices.length === 0 ? <RowNote>{t("none")}</RowNote> : null}
 			<RowList>

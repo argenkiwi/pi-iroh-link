@@ -2,6 +2,7 @@
 // requests naming its own address, so a website can't reach the Pi through it by pointing a name at 127.0.0.1.
 
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import iroh from "@number0/iroh";
@@ -21,6 +22,8 @@ import {
 export const SIGN_IN = "/_pi-roam/sign-in/leandro.iroh-link/";
 
 const SIGNED_OUT = "/__pi-iroh/signed-out";
+/** The service worker showing notifications (`push-sw.js`), registered by the link's Settings part. */
+const PUSH_WORKER = "/__pi-iroh/push-sw.js";
 const CONNECT_MS = 20_000;
 const RETRY_MAX_MS = 30_000;
 
@@ -237,6 +240,11 @@ export class Connector {
 			return answer(response, 421, `Open http://127.0.0.1:${this.#port}${SIGN_IN} instead.`);
 		if (request.url === SIGNED_OUT)
 			return answer(response, 200, `Signed out. To sign in again, open http://127.0.0.1:${this.#port}${SIGN_IN}`);
+		if (request.url === PUSH_WORKER) {
+			const script = await readFile(new URL("push-sw.js", import.meta.url));
+			response.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" });
+			return void response.end(script);
+		}
 		const { send, recv } = await this.#ask(request, false);
 		const sending = pumpOut(request, send);
 		// The Pi may answer before it read the whole body; what matters is its answer.

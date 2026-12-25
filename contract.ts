@@ -29,8 +29,27 @@ export const PairingCode = obj({ code: str(), expiresAt: EpochMs });
 /** Where a phone pairs: the link page's address up to the pairing code, which goes at its end; `null`: none is set. */
 export const PhonePage = union([str(), nul()]);
 
-/** The Iroh link. */
-export const LinkKind = irohLinkPlugin.thing("link", {
+/** Where a browser takes Web Push messages, and its keys (base64url). */
+export const Browser = obj({ endpoint: str({ max: 2_000 }), p256dh: str({ max: 200 }), auth: str({ max: 100 }) });
+
+/** Where a browser takes Web Push messages (see `Browser`). */
+export type Browser = Static<typeof Browser>;
+
+/**
+ * The paired device a page is open on (`null`: it came without the link), the key its browser subscribes with (`null`:
+ * notifications were never on), and where its notifications go now (`null`: nowhere).
+ */
+export const ThisDevice = obj({
+	device: union([DeviceId, nul()]),
+	key: union([str(), nul()]),
+	endpoint: union([str(), nul()]),
+});
+
+/** The paired device a page is open on (see `ThisDevice`). */
+export type ThisDevice = Static<typeof ThisDevice>;
+
+/** The Iroh link as version 0.2 had it. */
+const LinkKindV1 = irohLinkPlugin.thing("link", {
 	version: 1,
 	seed: { name: "Iroh link", input: {} },
 	input: obj({}),
@@ -51,3 +70,22 @@ export const LinkKind = irohLinkPlugin.thing("link", {
 		},
 	},
 });
+
+/** The Iroh link: since version 2 also the notifications on its devices. */
+export const LinkKind = LinkKindV1.evolve((edit) =>
+	edit
+		.addState("notify", bool())
+		/** Turns the notifications on every device on or off. */
+		.addMethod("setNotify", obj({ on: bool() }), nul())
+		/** The device the caller's page is open on. */
+		.addMethod("thisDevice", obj({}), ThisDevice)
+		/** Sends the notifications to the caller's browser; the device is the one its sign-in was made for. */
+		.addMethod("subscribe", Browser, nul())
+		.addMethod("unsubscribe", obj({}), nul())
+		.changeTick("manage", {
+			gives: [
+				...(["on", "status", "devices", "phonePage", "setOn", "pair", "remove"] as const),
+				...(["notify", "setNotify", "thisDevice", "subscribe", "unsubscribe"] as const),
+			],
+		}),
+);

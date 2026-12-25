@@ -8,7 +8,7 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { useThing } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import { type Device, LinkKind, type LinkStatus } from "../contract.ts";
+import { type Browser, type Device, LinkKind, type LinkStatus, type ThisDevice } from "../contract.ts";
 import { LinkSettings, SETTINGS_READ } from "../link-settings.tsx";
 import web from "../web.tsx";
 
@@ -27,7 +27,9 @@ function Settings({ readOnly }: { readonly readOnly: boolean }) {
 let page: PageStandIns | undefined;
 afterEach(() => page?.close(context));
 
-async function open(readOnly = false) {
+async function open(readOnly = false, device: ThisDevice = { device: null, key: null, endpoint: null }) {
+	const notify = standInValue<boolean>(false);
+	const subscribed: (Browser | null)[] = [];
 	const on = standInValue<boolean>(false);
 	const status = standInValue<LinkStatus>({ state: "off" });
 	const devices = standInValue<Device[]>([PHONE]);
@@ -52,6 +54,20 @@ async function open(readOnly = false) {
 						return null;
 					},
 					pair: async () => ({ code: "endpointabc.secret", expiresAt: 0 as EpochMs }),
+					notify: () => notify.watch(self),
+					setNotify: async (args) => {
+						notify.set(args.on);
+						return null;
+					},
+					thisDevice: async () => device,
+					subscribe: async (browser) => {
+						subscribed.push(browser);
+						return null;
+					},
+					unsubscribe: async () => {
+						subscribed.push(null);
+						return null;
+					},
 					remove: async ({ device }) => {
 						devices.set(devices.value.filter(({ id }) => id !== device));
 						return null;
@@ -66,22 +82,22 @@ async function open(readOnly = false) {
 	);
 	page.render(<Settings readOnly={readOnly} />);
 	await page.screen.findByText("Phone");
-	return page;
+	return Object.assign(page, { subscribed });
 }
 
 it("offers pairing only while on, and shows the command to run", async () => {
 	const { screen, user } = await open();
 	assert.equal(screen.queryByRole("button", { name: "Pair a device" }), null);
-	await user.click(screen.getByRole("switch"));
+	await user.click(screen.getByRole("switch", { name: /^Allow paired devices/ }));
 	await user.click(await screen.findByRole("button", { name: "Pair a device" }));
 	await screen.findByText("pi-iroh pair endpointabc.secret");
-	await user.click(screen.getByRole("switch"));
+	await user.click(screen.getByRole("switch", { name: /^Allow paired devices/ }));
 	await waitFor(() => assert.equal(screen.queryByText(/pi-iroh pair/), null));
 });
 
 it("shows a phone's code to scan, in place of the command", async () => {
 	const { screen, user } = await open();
-	await user.click(screen.getByRole("switch"));
+	await user.click(screen.getByRole("switch", { name: /^Allow paired devices/ }));
 	await user.click(await screen.findByRole("button", { name: "Pair a phone" }));
 	const code = await screen.findByRole("img", { name: "Pairing code for a phone" });
 	const shown = code.closest("[data-iroh-link-phone]");
@@ -102,4 +118,83 @@ it("shows the state and no control when read only", async () => {
 	const { screen } = await open(true);
 	assert.equal(screen.queryByRole("button", { name: "Remove Phone" }), null);
 	assert.equal(screen.queryByRole("button", { name: "Pair a device" }), null);
+});
+
+const HERE = { name: /^Notifications on this device/ };
+const PUSH = { endpoint: "https://fcm.googleapis.com/fcm/send/x", keys: { p256dh: "p", auth: "a" } };
+
+/** A browser that answers a request for its permission with `permission`; what its push worker was asked. */
+function browser(permission: NotificationPermission) {
+	const asked: string[] = [];
+	const subscription = {
+		endpoint: PUSH.endpoint,
+		options: { applicationServerKey: null },
+		toJSON: () => PUSH,
+		unsubscribe: async () => asked.push("unsubscribe"),
+	};
+	let kept: typeof subscription | null = null;
+	const registration = {
+		active: {},
+		installing: null,
+		waiting: null,
+		pushManager: {
+			getSubscription: async () => kept,
+			subscribe: async () => {
+				asked.push("subscribe");
+				kept = subscription;
+				return subscription;
+			},
+		},
+	};
+	Object.assign(window, { PushManager: class {} });
+	const Asked = Object.assign(class {}, { permission, requestPermission: async () => permission });
+	Object.assign(window, { Notification: Asked });
+	Object.assign(globalThis, { Notification: Asked });
+	Object.defineProperty(navigator, "serviceWorker", {
+		configurable: true,
+		value: {
+			register: async (url: string) => {
+				asked.push(url);
+				return registration;
+			},
+			getRegistration: async () => registration,
+			addEventListener: () => {},
+			removeEventListener: () => {},
+		},
+	});
+	return asked;
+}
+
+const PAIRED = { device: PHONE.id, key: "BAAA", endpoint: null };
+
+it("offers a paired device its own notifications once they are on, and subscribes its browser", async () => {
+	const on = await open(false, PAIRED);
+	const asked = browser("granted");
+	assert.equal(on.screen.queryByRole("switch", HERE), null);
+	await on.user.click(on.screen.getByRole("switch", { name: /^Notify paired devices/ }));
+	await on.user.click(await on.screen.findByRole("switch", HERE));
+	await waitFor(() => assert.equal(on.subscribed.length, 1));
+	assert.deepEqual(on.subscribed, [{ endpoint: PUSH.endpoint, p256dh: "p", auth: "a" }]);
+	assert.deepEqual(asked, ["/__pi-iroh/push-sw.js", "subscribe"]);
+	await waitFor(() => assert.equal(on.screen.getByRole("switch", HERE).getAttribute("aria-checked"), "true"));
+	await on.user.click(on.screen.getByRole("switch", HERE));
+	await waitFor(() => assert.deepEqual([on.subscribed.at(-1), asked.at(-1)], [null, "unsubscribe"]));
+});
+
+it("says so when the browser blocks notifications, and subscribes nothing", async () => {
+	const on = await open(false, PAIRED);
+	browser("denied");
+	await on.user.click(on.screen.getByRole("switch", { name: /^Notify paired devices/ }));
+	await on.user.click(await on.screen.findByRole("switch", HERE));
+	await on.screen.findByText(/blocks notifications/);
+	assert.deepEqual(on.subscribed, []);
+});
+
+it("offers no device's notifications on a page that came without the link", async () => {
+	const { screen, user } = await open();
+	await user.click(screen.getByRole("switch", { name: /^Notify paired devices/ }));
+	await waitFor(() =>
+		assert.equal(screen.getByRole("switch", { name: /^Notify paired devices/ }).getAttribute("aria-checked"), "true"),
+	);
+	assert.equal(screen.queryByRole("switch", HERE), null);
 });

@@ -86,6 +86,19 @@ You need Node 26.15.1 or newer with npm, a browser, and access to this repositor
 It reconnects by itself after sleep or a change of network. `pi-iroh pair <code> --port <n>` picks another local port,
 kept from then on, and `--name <name>` what the host calls this computer.
 
+## Notifications
+
+A paired device can tell you when a session finishes its turn, fails or asks you something. Tapping it opens the session.
+
+1. In Pi, as an owner: **Global Settings → Iroh link → Notify paired devices**.
+2. On each device, open Pi over the link, go to the same place, turn on **Notifications on this device** and allow them.
+
+They are sent by Web Push, so a phone gets them with the page closed, and a computer while its browser runs. None shows
+while Pi is on that device's screen. An approval that pauses a running tool sends none: it waits in the Inbox.
+
+iPhone (not tested yet): add the page to the home screen first. The app there has storage of its own, so it must be
+paired itself.
+
 ## Troubleshooting
 
 | What you see | What to do |
@@ -98,6 +111,7 @@ kept from then on, and `--name <name>` what the host calls this computer.
 | "Can't reach … yet" (phone) | Check that Pi is running, its machine is awake and the link is on. It keeps trying. |
 | "Pi is open in another tab" (phone) | One tab at a time holds the connection: use that one, or press **Use it here**. |
 | No **Pair a phone** button | `PI_IROH_PAGE` or `PI_IROH_RELAYS` is `off`. |
+| "This device can't get them yet" | Update `pi-iroh` there and connect again; for a phone, publish the link page again. |
 | `EADDRINUSE` | Another program has the port: pair again with `--port <n>`. |
 
 ## Security
@@ -118,6 +132,10 @@ kept from then on, and `--name <name>` what the host calls this computer.
   remove; agents can't hold it.
 - Traffic is encrypted between the two devices. n0's public servers help them find each other and carry the encrypted
   traffic when no direct path opens: they see which keys talk, when and from which addresses, not what is said.
+
+- Notifications go through the browser maker's push service (Google, Mozilla, Apple or Microsoft), encrypted for that
+  browser: it sees when they are sent and how large they are, not what they say. The session's name shows on the lock
+  screen.
 
 ## Relays
 
