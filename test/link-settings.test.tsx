@@ -10,6 +10,7 @@ import { useThing } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { type Browser, type Device, LinkKind, type LinkStatus, type ThisDevice } from "../contract.ts";
 import { LinkSettings, SETTINGS_READ } from "../link-settings.tsx";
+import { OpenSessionHold } from "../open-session.ts";
 import web from "../web.tsx";
 
 const pi = ids.workspace("pi");
@@ -197,4 +198,28 @@ it("offers no device's notifications on a page that came without the link", asyn
 		assert.equal(screen.getByRole("switch", { name: /^Notify paired devices/ }).getAttribute("aria-checked"), "true"),
 	);
 	assert.equal(screen.queryByRole("switch", HERE), null);
+});
+
+it("goes to a tapped notification's session in the open tab, and nowhere else", async () => {
+	const heard = new Set<(event: unknown) => void>();
+	const workers = {
+		addEventListener: (_type: string, on: (event: unknown) => void) => heard.add(on),
+		removeEventListener: (_type: string, on: (event: unknown) => void) => heard.delete(on),
+		getRegistration: async () => undefined,
+	};
+	const on = await open();
+	Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: workers });
+	on.render(<OpenSessionHold />);
+	await waitFor(() => assert.equal(heard.size, 1));
+	const answers: unknown[] = [];
+	const ask = (piIrohOpen: unknown) => {
+		const ports = [{ postMessage: (answer: unknown) => answers.push(answer) }];
+		for (const on of heard) on({ data: { piIrohOpen }, ports });
+	};
+	const before = location.href;
+	for (const bad of ["//evil.example", "https://evil.example", "/at/w/a/../b", "/x/y", 1]) ask(bad);
+	assert.deepEqual([answers, location.href], [[], before]);
+	ask("/at/w/s1");
+	assert.deepEqual(answers, [true]);
+	assert.equal(location.pathname, "/at/w/s1");
 });

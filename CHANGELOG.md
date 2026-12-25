@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.1]
+
+- Tapping a notification on a computer opens its session in the Pi tab already open, not in a new one. Needs both the
+  plugin and `pi-iroh` updated.
+
 ## [0.3.0]
 
 - **Notifications**: a paired device hears when a session finishes its turn, fails or asks something, also with the page

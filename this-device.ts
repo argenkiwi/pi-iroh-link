@@ -5,7 +5,8 @@
 import type { Browser } from "./contract.ts";
 
 const WORKER = "/__pi-iroh/push-sw.js";
-const SCOPE = "/__pi-iroh/";
+/** What `pi-iroh`'s worker is registered for: none of Pi's pages. */
+export const SCOPE = "/__pi-iroh/";
 
 /** Why this browser gets no notifications: the user's or their browser's no, no Web Push here, or an old client. */
 export type NoPush = "blocked" | "unsupported" | "outdated";
