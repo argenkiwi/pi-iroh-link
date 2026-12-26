@@ -200,6 +200,24 @@ it("never lets bytes past a body become a request of their own", async () => {
 	assert.equal(await raw({ ...head, headers: [["content-length", "3"]] }, "abc"), 200);
 });
 
+it("takes the link page's requests as that page's own, and none while it is off", async () => {
+	const head = { method: "GET", path: "/headers", port: 0, headers: [["x-forwarded-host", "evil"]], upgrade: false };
+	process.env.PI_IROH_PAGE = "off";
+	try {
+		assert.equal(await raw(head), "refused");
+		process.env.PI_IROH_PAGE = "https://link.example/";
+		const { send, recv } = await direct.openBi();
+		await writeFrame(send, head);
+		await send.finish();
+		assert.equal(((await readFrame(recv)) as { status: number }).status, 200);
+		const got = JSON.parse(Buffer.from(await recv.readToEnd(65_536)).toString()) as IncomingHttpHeaders;
+		assert.equal(got["x-pi-iroh-link-origin"], "https://link.example");
+		assert.equal(got["x-forwarded-host"], "link.example");
+	} finally {
+		delete process.env.PI_IROH_PAGE;
+	}
+});
+
 it("refuses heads that are no request", async () => {
 	const good = { method: "GET", path: "/headers", port: 1234, headers: [], upgrade: false };
 	assert.equal(await raw(good), 200);

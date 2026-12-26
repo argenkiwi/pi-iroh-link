@@ -6,7 +6,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { HttpRelay, HttpRequest } from "@earendil-works/pi-roam/v1/server";
 import type { RelayedIdentitySource, SignInProvider } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { DEVICE, ORIGIN, SECRET } from "./host/marks.mjs";
+import { DEVICE, linkPage, ORIGIN, SECRET } from "./host/marks.mjs";
 import { messages } from "./messages.ts";
 import { irohLinkPlugin } from "./plugin.ts";
 
@@ -38,7 +38,9 @@ export class LinkRelay {
 			const presented = Buffer.from(headers.get(SECRET) ?? "");
 			const own = Buffer.from(this.secret);
 			if (presented.length !== own.length || !timingSafeEqual(presented, own)) return undefined;
-			return { origin: headers.get(ORIGIN) ?? "" };
+			const origin = headers.get(ORIGIN) ?? "";
+			// The link page shows Pi in a frame of its own origin.
+			return origin === linkPage() ? { origin, framer: origin } : { origin };
 		},
 	};
 

@@ -2,6 +2,7 @@
 // device's sign-in as the owner, removing a device, and coming back after the link was down.
 
 import assert from "node:assert/strict";
+import { createECDH, randomBytes } from "node:crypto";
 import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,9 @@ import { fileURLToPath } from "node:url";
 import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
+	type EpochMs,
 	idOf,
+	type PersonId,
 	type PiRoamPrincipal,
 	until,
 	type WithTicks,
@@ -18,11 +21,14 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { OneThing } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, OneThing, setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import iroh from "@number0/iroh";
 import { Connector, pair, SIGN_IN } from "../connector/connector.mjs";
 import { LinkKind } from "../contract.ts";
+import { SETTLE_MS } from "../turns.ts";
 
 process.env.PI_IROH_RELAYS = "off";
 type Manage = WithTicks<typeof LinkKind.contract, ["manage"]>;
@@ -179,6 +185,100 @@ it("signs a paired device in as the owner, back after the link was off, and out 
 	assert.equal((await fetch(base + SIGN_IN)).status, 502);
 	const local = `http://127.0.0.1:${t.port}`;
 	assert.equal((await signOut(local, token)).status, 401, "its sign-in ended everywhere");
+});
+
+it("notifies a paired device's browser when a session's turn ends, and no longer once it is removed", async () => {
+	const state = await pair(await newCode(), { name: "Phone", port: 0 });
+	const id = iroh.SecretKey.fromBytes(Buffer.from(state.secretKey, "hex")).public().toString();
+	const { base } = await connected(state);
+	const worker = await fetch(`${base}/__pi-iroh/push-sw.js`);
+	assert.match(worker.headers.get("content-type") ?? "", /javascript/);
+	assert.match(await worker.text(), /showNotification/);
+
+	const { token } = await signIn(base);
+	const device = await t.host.root(async (ctx) => (await ctx.get(SignIns, {})).verify(token, ctx), context);
+	assert.ok(device?.kind === "person");
+	const receiver = createECDH("prime256v1");
+	const browser = {
+		endpoint: "https://fcm.googleapis.com/fcm/send/one",
+		p256dh: receiver.generateKeys().toString("base64url"),
+		auth: randomBytes(16).toString("base64url"),
+	};
+	const ada = await person(t, { name: "Bea", in: [pi], role: "admin" }, context);
+	await managing(ada, (link, ctx) => assert.rejects(link.setNotify({ on: true }, ctx)) as Promise<void>);
+	await managing(me, async (link, ctx) => {
+		await link.setNotify({ on: true }, ctx);
+		assert.equal((await link.thisDevice({}, ctx)).device, null, "the owner at the Pi itself is no device");
+		await assert.rejects(link.subscribe(browser, ctx));
+	});
+	await managing(device, async (link, ctx) => {
+		const before = await link.thisDevice({}, ctx);
+		assert.deepEqual([before.device, before.endpoint], [id, null]);
+		assert.equal(Buffer.from(before.key ?? "", "base64url").length, 65);
+		await assert.rejects(link.subscribe({ ...browser, endpoint: "https://127.0.0.1/x" }, ctx), "not a push service");
+		await assert.rejects(link.subscribe({ ...browser, p256dh: "AAAA" }, ctx), "not a key");
+		await link.subscribe(browser, ctx);
+		assert.equal((await link.thisDevice({}, ctx)).endpoint, browser.endpoint);
+	});
+
+	const real = globalThis.fetch;
+	const pushed: string[] = [];
+	let status = 201;
+	globalThis.fetch = async (to, init) => {
+		if (!String(to).startsWith("https://fcm.googleapis.com/")) return real(to, init);
+		pushed.push(String(to));
+		return new Response(null, { status });
+	};
+	try {
+		const turn = await t.host.root(async (ctx) => {
+			const things = await ctx.get(Things, {});
+			const by = { kind: "person", person: (me as { person: PersonId }).person } as const;
+			const { workspace } = await makeWorkspace(
+				things,
+				SessionWorkspace,
+				{ workspace: pi, name: "Errands", input: {}, by },
+				ctx,
+			);
+			return async (run: "busy" | "idle", answeredAt: number) => {
+				const summary = { run, busy: run === "busy" ? 1 : 0, answeredAt: answeredAt as EpochMs, main: ROOT_MAIN };
+				const attention = run === "busy" ? "working" : "none";
+				await t.host.root(
+					async (inner) =>
+						void (await setRowFacts(
+							await inner.get(Things, {}),
+							SessionWorkspace,
+							{ row: workspace, touchedAt: Date.now() as EpochMs, attention, summary },
+							inner,
+						)),
+					context,
+				);
+			};
+		}, context);
+		const settled = () => new Promise((resolve) => setTimeout(resolve, SETTLE_MS + 700));
+		await turn("busy", 0);
+		await settled();
+		assert.deepEqual(pushed, [], "nothing while it works");
+		await turn("idle", 1);
+		await settled();
+		assert.deepEqual(pushed, [browser.endpoint]);
+
+		status = 410;
+		await turn("busy", 1);
+		await turn("idle", 2);
+		await settled();
+		assert.equal(pushed.length, 2);
+		await managing(device, async (link, ctx) => {
+			assert.equal((await link.thisDevice({}, ctx)).endpoint, null, "a browser that is gone is dropped");
+			await link.subscribe(browser, ctx);
+		});
+		await managing(me, (link, ctx) => link.remove({ device: id }, ctx));
+		await turn("busy", 2);
+		await turn("idle", 3);
+		await settled();
+		assert.equal(pushed.length, 2, "nothing to a removed device");
+	} finally {
+		globalThis.fetch = real;
+	}
 });
 
 it("lets in no device that never paired", async () => {

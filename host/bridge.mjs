@@ -3,7 +3,7 @@
 
 import { request } from "node:http";
 import { headerPairs, pumpIn, pumpOut, readFrame, writeFrame } from "../wire.mjs";
-import { markedHeaders } from "./marks.mjs";
+import { LINK_PAGE_PORT, markedHeaders } from "./marks.mjs";
 
 /**
  * @typedef {import("../wire.mjs").RequestHead} RequestHead
@@ -61,7 +61,7 @@ function headOf(value) {
 		head.path.startsWith("/") &&
 		head.path.length <= 16_384 &&
 		Number.isInteger(head.port) &&
-		Number(head.port) >= 1 &&
+		Number(head.port) >= LINK_PAGE_PORT &&
 		Number(head.port) <= 65_535 &&
 		typeof head.upgrade === "boolean" &&
 		Array.isArray(head.headers) &&
