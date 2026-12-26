@@ -7,7 +7,7 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("push", (event) => event.waitUntil(show(event.data?.json() ?? {})));
 
 async function show(said) {
-	const { session, name, how, body, tag } = said;
+	const { session, name, how, body, tag, path } = said;
 	// Another plugin's notification says what no page of Pi's shows: it comes also while Pi is on screen.
 	if (body === undefined) {
 		const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -19,21 +19,24 @@ async function show(said) {
 		body: text,
 		tag: about,
 		renotify: true,
-		data: { session },
+		data: { session, path },
 	});
 }
 
 self.addEventListener("notificationclick", (event) => {
 	event.notification.close();
-	event.waitUntil(open(event.notification.data?.session));
+	event.waitUntil(open(event.notification.data ?? {}));
 });
 
 /** How long a tab may take to answer: a browser lets a tap open or focus something for a moment only. */
 const ANSWER_MS = 500;
 
-/** Shows `session` in the tab used last, else the next that answers (`open-session.ts`), else in a new one. */
-async function open(session) {
-	const path = session ? `/at/w/${encodeURIComponent(session)}` : "/";
+/**
+ * Shows `session`, or what another plugin's notification leads to (`at`; without one, Pi), in the tab used last, else
+ * the next that answers (`open-session.ts`), else in a new one.
+ */
+async function open({ session, path: at }) {
+	const path = session ? `/at/w/${encodeURIComponent(session)}` : (at ?? "/");
 	const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
 	for (const page of pages) {
 		// Asked before it is focused: focusing uses the tap up, and a tab asleep, or of an older Pi, can't move.

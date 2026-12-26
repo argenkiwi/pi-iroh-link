@@ -97,7 +97,7 @@ They are sent by Web Push, so a phone gets them with the page closed, and a comp
 while Pi is on that device's screen. An approval that pauses a running tool sends none: it waits in the Inbox.
 
 Another plugin can send one too, through `Announcements` (`contract.server.ts`): the switches above hold for those as
-well, but they show also while Pi is on screen.
+well, but they show also while Pi is on screen. A tap opens the `path` it names, or Pi.
 
 iPhone (not tested yet): add the page to the home screen first. The app there has storage of its own, so it must be
 paired itself.

@@ -190,4 +190,7 @@ it("goes to a tapped notification's session in the open tab, and nowhere else", 
 	ask("/at/w/s1");
 	assert.deepEqual(answers, [true]);
 	assert.equal(location.pathname, "/at/w/s1");
+	ask("/at/w/w1/t/t1/-/42?view=acme.cam.camera");
+	assert.deepEqual(answers, [true, true]);
+	assert.equal(location.pathname + location.search, "/at/w/w1/t/t1/-/42?view=acme.cam.camera");
 });

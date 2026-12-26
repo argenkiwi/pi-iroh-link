@@ -13,8 +13,12 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type EpochMs,
 	idOf,
+	int,
+	method,
+	obj,
 	type PersonId,
 	type PiRoamPrincipal,
+	str,
 	until,
 	type WithTicks,
 	type WorkspaceId,
@@ -27,11 +31,29 @@ import { ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions
 import { owner, person, type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import iroh from "@number0/iroh";
 import { Connector, pair, SIGN_IN } from "../connector/connector.mjs";
-import { Announcements } from "../contract.server.ts";
+import { Announcement, Announcements } from "../contract.server.ts";
 import { LinkKind } from "../contract.ts";
+import { irohLinkPlugin } from "../plugin.ts";
 import { SETTLE_MS } from "../turns.ts";
 
 process.env.PI_IROH_RELAYS = "off";
+/** What a plugin written for 0.4.0 holds. */
+const AnnouncementsV1 = irohLinkPlugin.local("announcements", {
+	version: 1,
+	params: {},
+	members: {
+		announce: method(
+			obj({ title: str({ min: 1, max: 200 }), body: str({ max: 500 }), tag: str({ min: 1, max: 100 }) }),
+			obj({ sent: int({ min: 0 }) }),
+		),
+	},
+});
+/** The same of version 2, declared on its own as another plugin's copy is. */
+const AnnouncementsCopy = irohLinkPlugin.local("announcements", {
+	version: 2,
+	params: {},
+	members: { announce: method(Announcement, obj({ sent: int({ min: 0 }) })) },
+});
 type Manage = WithTicks<typeof LinkKind.contract, ["manage"]>;
 
 /** A copy of this plugin with its runtime dependency alone: a Pi refuses a plugin holding Pi's own plugins inside it. */
@@ -271,6 +293,16 @@ it("notifies a paired device's browser when a session's turn ends, and no longer
 			);
 		assert.deepEqual(await announce(), { sent: 1 }, "another plugin's");
 		assert.equal(pushed.splice(1).length, 1);
+		await t.host.root(async (ctx) => {
+			const said = { title: "Motion", body: "Something moved", tag: "cam" };
+			const now = await ctx.get(AnnouncementsCopy, {});
+			assert.deepEqual(await now.announce({ ...said, path: "/at/w/w1/t/t1?view=a.b.c" }, ctx), { sent: 1 });
+			await assert.rejects(now.announce({ ...said, path: "https://evil.example/" }, ctx), "no address of Pi's");
+			// As a plugin with a copy of version 1 has it.
+			const older = await ctx.get(AnnouncementsV1, {});
+			assert.deepEqual(await older.announce(said, ctx), { sent: 1 }, "version 1 is still served");
+		}, context);
+		assert.equal(pushed.splice(1).length, 2);
 		await managing(me, (link, ctx) => link.setNotify({ on: false }, ctx));
 		assert.deepEqual(await announce(), { sent: 0 }, "none while off");
 		await managing(me, (link, ctx) => link.setNotify({ on: true }, ctx));
