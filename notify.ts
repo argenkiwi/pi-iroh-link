@@ -12,6 +12,7 @@ import {
 	type Ctx,
 	contribute,
 	type FacetHost,
+	int,
 	invalid,
 	method,
 	nul,
@@ -34,6 +35,7 @@ import { serveSelections } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { Announcement, Announcements } from "./contract.server.ts";
 import { Browser, DEVICES_MAX, DeviceId, ThisDevice } from "./contract.ts";
 import { Link } from "./link.ts";
 import { messages } from "./messages.ts";
@@ -53,6 +55,11 @@ const RecentSessions = irohLinkPlugin.selection("recent-sessions", {
 	where: anyOf(attention("working"), touchedWithin(2 * DAY_MS)),
 	sort: [{ by: "touchedAt", dir: "desc" }],
 });
+
+/** What a device's service worker is sent: a session's turn that ended, or another plugin's notification. */
+type Shown =
+	| { readonly session: string; readonly name: string; readonly how: Ended["how"] }
+	| { readonly name: string; readonly body: string; readonly tag: string };
 
 /** The switch, the VAPID key's token in Secrets with its public half (`null`: none yet), each device's browser. */
 const Stored = irohLinkPlugin.document("notifications", {
@@ -81,6 +88,8 @@ export const Notifications = irohLinkPlugin.local("notifications-state", {
 		unsubscribe: method(obj({ signIn: SignInId })),
 		/** Drops what is kept of a device that was removed. */
 		forget: method(obj({ device: DeviceId })),
+		/** Sends another plugin's notification (`Announcements`). */
+		announce: method(Announcement, obj({ sent: int({ min: 0 }) })),
 	},
 });
 
@@ -116,19 +125,20 @@ export function serveNotifications(host: FacetHost<PiRoamPrincipal>): void {
 				);
 			}, ctx);
 
-		/** Tells every device that asked of `turn`; one device's failure is its own. */
-		const tell = async ({ session, name, how }: Ended, ctx: Context) => {
+		/** Sends `shown`, about `about`, to every device that asked: how many took it; one device's failure is its own. */
+		const sendAll = async (shown: Shown, about: string, ctx: Context): Promise<number> => {
 			const { on, key, browsers } = stored.value;
-			if (!on || key === null) return;
-			const text = JSON.stringify({ session, name: name.slice(0, 200), how });
+			if (!on || key === null) return 0;
+			const text = JSON.stringify(shown);
+			let took = 0;
 			await withSecret(
 				secrets,
 				{ thing: key.thing, token: key.token },
 				async (secret) => {
 					const send = async ({ device, browser }: (typeof browsers)[number]) => {
 						if (!isPaired(device)) return;
-						if ((await sendPush(browser, text, session, secret)) === "gone")
-							await forget(device, ctx, browser.endpoint);
+						if ((await sendPush(browser, text, about, secret)) === "sent") took += 1;
+						else await forget(device, ctx, browser.endpoint);
 					};
 					const sent = await Promise.allSettled(browsers.map(send));
 					for (const each of sent)
@@ -137,7 +147,12 @@ export function serveNotifications(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				ctx,
 			);
+			return took;
 		};
+
+		/** Tells every device that asked of `turn`. */
+		const tell = ({ session, name, how }: Ended, ctx: Context) =>
+			sendAll({ session, name: name.slice(0, 200), how }, session, ctx);
 
 		/** Watches Pi's sessions until `running` ends, holding their list in `ctx`. */
 		const watch = async (ctx: Ctx<PiRoamPrincipal>, running: Context) => {
@@ -239,7 +254,15 @@ export function serveNotifications(host: FacetHost<PiRoamPrincipal>): void {
 				await forget(device, ctx);
 				return null;
 			},
+			// `name`: a device whose worker is older shows the title at least.
+			announce: async ({ title, body, tag }, ctx) => ({
+				sent: await sendAll({ name: title, body, tag }, `announcement ${tag}`, ctx),
+			}),
 		};
+	});
+	host.serve(Announcements, (_params, self) => {
+		const notifications = self.get(Notifications, {});
+		return { announce: (args, ctx) => notifications.announce(args, ctx) };
 	});
 	contribute(host, irohLinkPlugin.id("notifications-holder"), (self) => {
 		self.get(Notifications, {});

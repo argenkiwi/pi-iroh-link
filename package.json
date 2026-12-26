@@ -1,10 +1,11 @@
 {
 	"name": "leandro-iroh-link",
-	"version": "0.3.1",
+	"version": "0.4.0",
 	"license": "MIT",
 	"type": "module",
 	"exports": {
-		"./contract": "./contract.ts"
+		"./contract": "./contract.ts",
+		"./contract.server": "./contract.server.ts"
 	},
 	"engines": {
 		"node": ">=26.15.1"

@@ -49,3 +49,40 @@ it("opens a tapped session in the tab used last, and in a new one when none answ
 	assert.deepEqual(await tap([{ name: "frame", answers: true, frameType: "nested" }]), [`new ${path}`]);
 	assert.deepEqual(await tap([]), [`new ${path}`]);
 });
+
+/** What `file`'s worker shows of a push saying `said`, with Pi `visible` on screen or not. */
+async function shown(file: string, said: object, visible: boolean) {
+	const heard: Record<string, (event: unknown) => void> = {};
+	const showed: unknown[] = [];
+	const self = {
+		location: { origin: "https://link.example" },
+		addEventListener: (type: string, on: (event: unknown) => void) => {
+			heard[type] = on;
+		},
+		clients: { matchAll: async () => [{ visibilityState: visible ? "visible" : "hidden" }] },
+		registration: {
+			showNotification: async (title: string, { body, tag }: { body: string; tag: string }) =>
+				void showed.push([title, body, tag]),
+		},
+	};
+	runInContext(await readFile(new URL(file, import.meta.url), "utf8"), createContext({ self }));
+	let work: Promise<unknown> | undefined;
+	heard.push?.({
+		data: { json: () => said },
+		waitUntil: (given: Promise<unknown>) => {
+			work = given;
+		},
+	});
+	await work;
+	return showed;
+}
+
+for (const file of ["../connector/push-sw.js", "../web-client/site/sw.js"])
+	it(`shows a turn's end while Pi is away, and another plugin's notification always: ${file}`, async () => {
+		const turn = { session: "s1", name: "Errands", how: "finished" };
+		assert.deepEqual(await shown(file, turn, false), [["Errands", "Finished, or waiting for you", "s1"]]);
+		assert.deepEqual(await shown(file, turn, true), []);
+		const solar = { name: "Solar", body: "3 kW", tag: "solar" };
+		for (const visible of [true, false])
+			assert.deepEqual(await shown(file, solar, visible), [["Solar", "3 kW", "announcement solar"]]);
+	});

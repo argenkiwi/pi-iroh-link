@@ -6,11 +6,21 @@ self.addEventListener("install", () => self.skipWaiting());
 
 self.addEventListener("push", (event) => event.waitUntil(show(event.data?.json() ?? {})));
 
-async function show({ session, name, how }) {
-	const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-	if (pages.some(({ visibilityState }) => visibilityState === "visible")) return;
-	const body = how === "failed" ? "Failed" : "Finished, or waiting for you";
-	await self.registration.showNotification(name || "Pi", { body, tag: session, renotify: true, data: { session } });
+async function show(said) {
+	const { session, name, how, body, tag } = said;
+	// Another plugin's notification says what no page of Pi's shows: it comes also while Pi is on screen.
+	if (body === undefined) {
+		const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+		if (pages.some(({ visibilityState }) => visibilityState === "visible")) return;
+	}
+	const text = body ?? (how === "failed" ? "Failed" : "Finished, or waiting for you");
+	const about = tag === undefined ? session : `announcement ${tag}`;
+	await self.registration.showNotification(name || "Pi", {
+		body: text,
+		tag: about,
+		renotify: true,
+		data: { session },
+	});
 }
 
 self.addEventListener("notificationclick", (event) => {

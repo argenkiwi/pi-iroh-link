@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0]
+
+- Other plugins' server code can send a notification of their own to the paired devices: `Announcements` in
+  `contract.server.ts`. It shows also while Pi is on that device's screen.
+- Needs `pi-iroh` updated on a computer, and for a phone the link page published again: an older one shows the title with
+  the text of a finished session.
+
 ## [0.3.1]
 
 - Tapping a notification on a computer opens its session in the Pi tab already open, not in a new one. Needs both the
