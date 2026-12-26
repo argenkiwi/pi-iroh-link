@@ -170,3 +170,7 @@ it changes.
 ## Develop
 
 `npm run check`, `npm test` (real iroh endpoints without relays, on this machine alone) and `npm run test:page`.
+
+## Licence
+
+[MIT](LICENSE)
