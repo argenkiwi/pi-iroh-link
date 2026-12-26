@@ -27,6 +27,7 @@ import { ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions
 import { owner, person, type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import iroh from "@number0/iroh";
 import { Connector, pair, SIGN_IN } from "../connector/connector.mjs";
+import { Announcements } from "../contract.server.ts";
 import { LinkKind } from "../contract.ts";
 import { SETTLE_MS } from "../turns.ts";
 
@@ -261,6 +262,21 @@ it("notifies a paired device's browser when a session's turn ends, and no longer
 		await turn("idle", 1);
 		await settled();
 		assert.deepEqual(pushed, [browser.endpoint]);
+
+		const announce = () =>
+			t.host.root(
+				async (ctx) =>
+					(await ctx.get(Announcements, {})).announce({ title: "Solar", body: "3 kW", tag: "solar" }, ctx),
+				context,
+			);
+		assert.deepEqual(await announce(), { sent: 1 }, "another plugin's");
+		assert.equal(pushed.splice(1).length, 1);
+		await managing(me, (link, ctx) => link.setNotify({ on: false }, ctx));
+		assert.deepEqual(await announce(), { sent: 0 }, "none while off");
+		await managing(me, (link, ctx) => link.setNotify({ on: true }, ctx));
+		status = 500;
+		assert.deepEqual(await announce(), { sent: 0 }, "refused by the push service");
+		assert.equal(pushed.splice(1).length, 1);
 
 		status = 410;
 		await turn("busy", 1);
