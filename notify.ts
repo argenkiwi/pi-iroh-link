@@ -59,7 +59,7 @@ const RecentSessions = irohLinkPlugin.selection("recent-sessions", {
 /** What a device's service worker is sent: a session's turn that ended, or another plugin's notification. */
 type Shown =
 	| { readonly session: string; readonly name: string; readonly how: Ended["how"] }
-	| { readonly name: string; readonly body: string; readonly tag: string };
+	| { readonly name: string; readonly body: string; readonly tag: string; readonly path?: string };
 
 /** The switch, the VAPID key's token in Secrets with its public half (`null`: none yet), each device's browser. */
 const Stored = irohLinkPlugin.document("notifications", {
@@ -255,15 +255,23 @@ export function serveNotifications(host: FacetHost<PiRoamPrincipal>): void {
 				return null;
 			},
 			// `name`: a device whose worker is older shows the title at least.
-			announce: async ({ title, body, tag }, ctx) => ({
-				sent: await sendAll({ name: title, body, tag }, `announcement ${tag}`, ctx),
+			announce: async ({ title, body, tag, path }, ctx) => ({
+				sent: await sendAll(
+					{ name: title, body, tag, ...(path === undefined ? {} : { path }) },
+					`announcement ${tag}`,
+					ctx,
+				),
 			}),
 		};
 	});
-	host.serve(Announcements, (_params, self) => {
-		const notifications = self.get(Notifications, {});
-		return { announce: (args, ctx) => notifications.announce(args, ctx) };
-	});
+	host.serve(
+		Announcements,
+		(_params, self) => {
+			const notifications = self.get(Notifications, {});
+			return { announce: (args, ctx) => notifications.announce(args, ctx) };
+		},
+		{ accepts: { 1: { methods: { announce: { args: (old) => old } } } } },
+	);
 	contribute(host, irohLinkPlugin.id("notifications-holder"), (self) => {
 		self.get(Notifications, {});
 	});

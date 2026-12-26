@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.0]
+
+- Another plugin's notification can say what a tap opens: `path` in version 2 of `Announcements`. Without one a tap opens
+  Pi; on a phone it opened "There is nothing at this address". Plugins using version 1 work as before.
+- Needs `pi-iroh` updated on a computer, and for a phone the link page published again.
+
 ## [0.4.0]
 
 - Other plugins' server code can send a notification of their own to the paired devices: `Announcements` in

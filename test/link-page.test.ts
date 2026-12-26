@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { it } from "node:test";
 import { createContext, runInContext } from "node:vm";
+import { ARRIVAL } from "../arrival.ts";
 
 const HERE = "https://link.example";
 const script = (name: string) => readFile(new URL(`../web-client/site/${name}`, import.meta.url), "utf8");
@@ -369,4 +370,70 @@ it("shows a pushed notification unless Pi is on screen, and a tap opens its sess
 	assert.equal(closed.shown.length, 1);
 	await closed.tell("notificationclick", tapped);
 	assert.deepEqual(closed.opened, ["/#open=s%2F1"]);
+});
+
+const CAMERA = "/at/w/w1/t/t1/-/1798317260868?view=acme.cam.camera";
+
+it("opens what another plugin's notification leads to, and Pi as it is when it leads nowhere", async () => {
+	const nothing = () => ({});
+	const said = { name: "Motion", body: "Something moved", tag: "cam", path: CAMERA };
+	const away = await worker(nothing);
+	await away.tell("push", { data: { json: () => said } });
+	const data = JSON.parse(JSON.stringify(away.shown[0]?.data));
+	assert.deepEqual(data, { path: CAMERA });
+	const tap = (data: object) => ({ notification: { close: () => {}, data } });
+	await away.tell("notificationclick", tap(data));
+	await away.tell("notificationclick", tap({}));
+	assert.deepEqual(JSON.parse(JSON.stringify(away.told)), [{ link: "open", path: CAMERA }, "focus", "focus"]);
+
+	const closed = await worker(nothing, { tabbed: false });
+	await closed.tell("notificationclick", tap(data));
+	await closed.tell("notificationclick", tap({}));
+	assert.deepEqual(closed.opened, [`/#at=${encodeURIComponent(CAMERA)}`, "/"]);
+});
+
+/** Where the link page's frame starts when it is opened at `hash`, and what `said` by its worker then shows in it. */
+async function opens(hash: string, said?: object) {
+	const frame = { hidden: false, src: "" };
+	let heard: ((event: object) => void) | undefined;
+	const source = (await script("__link/shell.js")).replace(/^import .*$/m, "");
+	const page = {
+		URLSearchParams,
+		addEventListener: () => {},
+		document: { addEventListener: () => {}, getElementById: (id: string) => (id === "pi" ? frame : {}) },
+		history: { replaceState: () => {} },
+		location: { hash },
+		navigator: {
+			locks: {},
+			serviceWorker: {
+				addEventListener: (_type: string, on: (event: object) => void) => {
+					heard = on;
+				},
+				register: () => new Promise(() => {}),
+				startMessages: () => {},
+			},
+		},
+		window: {},
+	};
+	const context = createContext(page);
+	runInContext(source, context);
+	const starts = runInContext("opens", context) as string;
+	if (said !== undefined) heard?.({ data: { link: "open", ...said } });
+	return { starts, src: frame.src };
+}
+
+it("starts at a session or an arrival address, and at nothing else a link names", async () => {
+	assert.equal((await opens("")).starts, "/");
+	assert.equal((await opens("#open=s%2F1")).starts, "/at/w/s%2F1");
+	assert.equal((await opens(`#at=${encodeURIComponent(CAMERA)}`)).starts, CAMERA);
+	for (const bad of [
+		...["https://evil.example/", "//evil.example", "/_pi-roam/x", "/at/w/", "/at/w/../../_pi-roam/x"],
+		...["/at/w/%2e%2e/x", "/at/w/a\\b", "/at/w/a?view=b&app=c", "/at/w/a#b", "/at/w/a//b"],
+	]) {
+		assert.equal((await opens(`#at=${encodeURIComponent(bad)}`)).starts, "/", bad);
+		assert.equal((await opens("", { path: bad })).src, "", bad);
+	}
+	assert.equal((await opens("", { path: CAMERA })).src, CAMERA);
+	assert.equal((await opens("", { session: "s1" })).src, "/at/w/s1");
+	assert.ok((await script("__link/shell.js")).includes(`const ARRIVAL = ${ARRIVAL};`), "the same as the plugin's");
 });

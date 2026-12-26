@@ -5,8 +5,8 @@ import { readFile } from "node:fs/promises";
 import { it } from "node:test";
 import { createContext, runInContext } from "node:vm";
 
-/** Taps a notification of session `s/1` over `tabs`, each answering or silent; what happened. */
-async function tap(tabs: { name: string; answers: boolean; frameType?: string }[]) {
+/** Taps a notification keeping `data` over `tabs`, each answering or silent; what happened. */
+async function tap(tabs: { name: string; answers: boolean; frameType?: string }[], data: object = { session: "s/1" }) {
 	const did: string[] = [];
 	const heard: Record<string, (event: unknown) => void> = {};
 	const pages = tabs.map(({ name, answers, frameType = "top-level" }) => ({
@@ -27,7 +27,7 @@ async function tap(tabs: { name: string; answers: boolean; frameType?: string }[
 	runInContext(script, createContext({ self, MessageChannel, setTimeout, clearTimeout }));
 	let work: Promise<unknown> | undefined;
 	heard.notificationclick?.({
-		notification: { close: () => {}, data: { session: "s/1" } },
+		notification: { close: () => {}, data },
 		waitUntil: (given: Promise<unknown>) => {
 			work = given;
 		},
@@ -48,6 +48,14 @@ it("opens a tapped session in the tab used last, and in a new one when none answ
 	assert.deepEqual(await tap([{ name: "old", answers: false }]), [`old asked ${path}`, `new ${path}`]);
 	assert.deepEqual(await tap([{ name: "frame", answers: true, frameType: "nested" }]), [`new ${path}`]);
 	assert.deepEqual(await tap([]), [`new ${path}`]);
+});
+
+it("opens what another plugin's notification leads to, and Pi when it leads nowhere", async () => {
+	const path = "/at/w/w1/t/t1/-/1798317260868?view=acme.cam.camera";
+	const tab = { name: "tab", answers: true };
+	assert.deepEqual(await tap([tab], { path }), [`tab asked ${path}`, "tab focused"]);
+	assert.deepEqual(await tap([], { path }), [`new ${path}`]);
+	assert.deepEqual(await tap([tab], {}), ["tab asked /", "tab focused"]);
 });
 
 /** What `file`'s worker shows of a push saying `said`, with Pi `visible` on screen or not. */
