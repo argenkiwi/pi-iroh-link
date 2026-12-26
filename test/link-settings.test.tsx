@@ -1,89 +1,57 @@
-// The link's Settings part on page stand-ins: the switch, a device removed after a question, the pairing command, and
-// nothing to press when shown read only.
+// The link's Settings part in a page of a real browser, on a link standing in for the server's: the switch, a device
+// removed after a question, the pairing command, and nothing to press when shown read only.
 
 import assert from "node:assert/strict";
-import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type EpochMs } from "@earendil-works/pi-roam/v1";
+import { it } from "node:test";
+import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
-import { useThing } from "@earendil-works/pi-roam/v1/web";
+import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import type { ThingSettingsProps } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
+import { useState } from "react";
 import { type Browser, type Device, LinkKind, type LinkStatus, type ThisDevice } from "../contract.ts";
-import { LinkSettings, SETTINGS_READ } from "../link-settings.tsx";
+import { LinkSettings, type SETTINGS_READ } from "../link-settings.tsx";
 import { OpenSessionHold } from "../open-session.ts";
-import web from "../web.tsx";
+
+type Props = ThingSettingsProps<typeof LinkKind, typeof SETTINGS_READ>;
 
 const pi = ids.workspace("pi");
 const link = ids.thing("link", LinkKind);
 const NO_ROUTE = { value: undefined, inner: [], go: () => {}, replace: () => {} };
 const PHONE: Device = { id: "a".repeat(64), name: "Phone", pairedAt: 0 as EpochMs, connected: true };
 
-function Settings({ readOnly }: { readonly readOnly: boolean }) {
-	const hold = useThing(LinkKind, pi, link, SETTINGS_READ);
-	return hold.kind === "ready" ? (
-		<LinkSettings held={hold.held} readOnly={readOnly} kept={null} route={NO_ROUTE} thing={link} workspace={pi} />
-	) : null;
+type SettingsProps = {
+	readonly readOnly: boolean;
+	readonly device: ThisDevice;
+	readonly subscribed: (Browser | null)[];
+};
+
+/** The part on a link held in the page: a real one would start iroh, and only a paired device's page has a device. */
+function Settings({ readOnly, device, subscribed }: SettingsProps) {
+	const [on, setOn] = useState(false);
+	const [notify, setNotify] = useState(false);
+	const [devices, setDevices] = useState<readonly Device[]>([PHONE]);
+	const status: LinkStatus = { state: on ? "online" : "off" };
+	const manage = {
+		setOn: async (args: { on: boolean }) => setOn(args.on),
+		pair: async () => ({ code: "endpointabc.secret", expiresAt: 0 as EpochMs }),
+		remove: async (args: { device: string }) => setDevices((all) => all.filter(({ id }) => id !== args.device)),
+		setNotify: async (args: { on: boolean }) => setNotify(args.on),
+		thisDevice: async () => device,
+		subscribe: async (browser: Browser) => void subscribed.push(browser),
+		unsubscribe: async () => void subscribed.push(null),
+	};
+	const data = { on, status, devices, phonePage: "https://link.example/#pair=", notify };
+	const held = { data, can: { manage } } as unknown as Props["held"];
+	return <LinkSettings held={held} readOnly={readOnly} kept={null} route={NO_ROUTE} thing={link} workspace={pi} />;
 }
 
-let page: PageStandIns | undefined;
-afterEach(() => page?.close(context));
-
 async function open(readOnly = false, device: ThisDevice = { device: null, key: null, endpoint: null }) {
-	const notify = standInValue<boolean>(false);
 	const subscribed: (Browser | null)[] = [];
-	const on = standInValue<boolean>(false);
-	const status = standInValue<LinkStatus>({ state: "off" });
-	const devices = standInValue<Device[]>([PHONE]);
-	const phonePage = standInValue<string | null>("https://link.example/#pair=");
-	page = await pageStandIns(
-		{
-			tree: {
-				workspace: pi,
-				kind: ids.kind("pi.things.pi"),
-				name: "Root",
-				things: [{ thing: link, kind: LinkKind.name, name: "Iroh link", ticks: ["manage"] }],
-			},
-			serve: [
-				standIn(LinkKind, ({ self }) => ({
-					on: () => on.watch(self),
-					status: () => status.watch(self),
-					devices: () => devices.watch(self),
-					phonePage: () => phonePage.watch(self),
-					setOn: async (args) => {
-						on.set(args.on);
-						status.set({ state: args.on ? "online" : "off" });
-						return null;
-					},
-					pair: async () => ({ code: "endpointabc.secret", expiresAt: 0 as EpochMs }),
-					notify: () => notify.watch(self),
-					setNotify: async (args) => {
-						notify.set(args.on);
-						return null;
-					},
-					thisDevice: async () => device,
-					subscribe: async (browser) => {
-						subscribed.push(browser);
-						return null;
-					},
-					unsubscribe: async () => {
-						subscribed.push(null);
-						return null;
-					},
-					remove: async ({ device }) => {
-						devices.set(devices.value.filter(({ id }) => id !== device));
-						return null;
-					},
-				})),
-			],
-			builtIns: ["things", "transcript", "mentions", "preferences"],
-			facets: [{ name: "leandro.iroh-link", facet: web }],
-			address: `/w/${pi}`,
-		},
-		context,
-	);
-	page.render(<Settings readOnly={readOnly} />);
+	const page = await componentPage({ as: "owner" });
+	page.render(<Settings device={device} readOnly={readOnly} subscribed={subscribed} />);
 	await page.screen.findByText("Phone");
-	return Object.assign(page, { subscribed });
+	return { ...page, subscribed };
 }
 
 it("offers pairing only while on, and shows the command to run", async () => {
