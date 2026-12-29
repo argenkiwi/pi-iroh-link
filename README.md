@@ -1,8 +1,8 @@
 # Iroh link
 
 Opens your running Pi Roam from your other devices over a peer-to-peer [iroh](https://github.com/n0-computer/iroh)
-connection, without Radius. For the Pi's owner alone: a paired device comes in as you, with everything your agents can
-do on the Pi's machine.
+connection, without Radius. A device you pair as the Pi's owner comes in as you, with everything your agents can do on
+the Pi's machine. Other people with access can [pair their own](#other-people-their-own-devices), which come in as them.
 
 ```text
 browser → http://127.0.0.1:8798 (pi-iroh, the other computer) ⇢ iroh ⇢ this plugin → Pi on 127.0.0.1
@@ -54,6 +54,21 @@ Pi; later ones take a few seconds. A relay of your own is faster ([Relays](#rela
 
 Tested with Chrome on Android. iPhone is not tested yet. Use a normal window: a private one forgets the pairing.
 
+## Other people: their own devices
+
+Someone who already has access to your Pi, say a member of your household who accepted an invite at home, can open it
+from elsewhere too:
+
+1. As an owner, once: **Global Settings → Iroh link → Let people connect their own devices**.
+2. They open Pi on their phone at home, go to **Your settings → My devices**, press **Connect a device** and then
+   **Connect this device**. Pi opens over the link in a new tab, signed in as them. That page is the one to bookmark.
+
+They can scan the QR code with another phone instead, or run the command on a computer with `pi-iroh`. Each person sees
+and removes their own devices, at most five; owners see and remove everyone's. Turning the switch off disconnects them
+all, and they stay paired: once it is on again, reloading the page connects.
+
+An invite can't be accepted over the link: that needs an address of the Pi's the person can reach.
+
 ## Client: the computer you connect from
 
 You need Node 26.15.1 or newer with npm, a browser, and access to this repository. Pi Roam itself isn't needed.
@@ -93,6 +108,8 @@ A paired device can tell you when a session finishes its turn, fails or asks you
 1. In Pi, as an owner: **Global Settings → Iroh link → Notify paired devices**.
 2. On each device, open Pi over the link, go to the same place, turn on **Notifications on this device** and allow them.
 
+Only the owner's devices get them, those paired in **Global Settings**: they name every session on the Pi.
+
 They are sent by Web Push, so a phone gets them with the page closed, and a computer while its browser runs. None shows
 while Pi is on that device's screen. An approval that pauses a running tool sends none: it waits in the Inbox.
 
@@ -131,8 +148,11 @@ paired itself.
 - The pairing code comes after the `#` of the address, which browsers don't send to the website.
 - Requests are marked as relayed before they reach Pi (`host/marks.mjs`, `relay.ts`), so Pi never takes them for local ones, and a sign-in
   made through the link works only for its device.
-- Removing a device closes its connections and ends its sign-ins at once. Only an owner may turn the link on, pair or
-  remove; agents can't hold it.
+- Removing a device closes its connections and ends its sign-ins at once. Only an owner may turn the link on, or pair a
+  device that comes in as the owner; agents can't hold it.
+- Another person's device has that person's roles and no more. Removing the person from Pi unpairs their devices.
+  **End sign-ins** alone doesn't keep a paired device out: it signs in again. Remove the device.
+- A device paired again for someone else keeps nothing of the one before: their sign-ins on it end.
 - Traffic is encrypted between the two devices. n0's public servers help them find each other and carry the encrypted
   traffic when no direct path opens: they see which keys talk, when and from which addresses, not what is said.
 
@@ -154,7 +174,8 @@ keeps its UDP port.
 
 ## Limits
 
-Not here: other people, port forwards, and invite or copied links (Radius's). One Pi per paired device's user;
+Not here: port forwards, and invite or copied links (Radius's). One Pi per paired device's user: a browser that pairs
+with a second Pi forgets the first;
 `PI_IROH_STATE` names another state file for a second one. Pi Roam is in alpha: every relay contract of its this plugin
 uses is in `relay.ts`.
 

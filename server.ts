@@ -43,9 +43,15 @@ export default defineFacet((host) => {
 					await ownerOnly(ctx);
 					return link.setOn({ on, thing }, ctx);
 				},
-				pair: async (args, ctx) => {
+				people: () => link.people,
+				peopleDevices: () => link.peopleDevices,
+				setPeople: async (args, ctx) => {
 					await ownerOnly(ctx);
-					return link.pair(args, ctx);
+					return link.setPeople(args, ctx);
+				},
+				pair: async (_args, ctx) => {
+					await ownerOnly(ctx);
+					return link.pair({ person: null }, ctx);
 				},
 				remove: async (args, ctx) => {
 					await ownerOnly(ctx);

@@ -50,7 +50,8 @@ export async function unsubscribeHere(): Promise<void> {
 	await (await worker?.pushManager.getSubscription())?.unsubscribe();
 }
 
-function linkPage(): LinkPage | undefined {
+/** The link page around this one, when Pi is shown in it. */
+export function linkPage(): LinkPage | undefined {
 	try {
 		return (window.top as (Window & { piIrohLink?: LinkPage }) | null)?.piIrohLink;
 	} catch {

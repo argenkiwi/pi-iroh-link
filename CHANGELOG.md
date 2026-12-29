@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0]
+
+- **Other people's devices**: with **Let people connect their own devices** on (off by default), anyone with access to
+  the Pi can pair their own phone or computer in **Your settings → My devices**. It comes in as them, with their roles.
+  Owners see and remove everyone's.
+- Notifications still go to the owner's devices alone.
+- Paired devices stay paired. Neither `pi-iroh` nor the link page needs an update.
+
 ## [0.5.0]
 
 - Another plugin's notification can say what a tap opens: `path` in version 2 of `Announcements`. Without one a tap opens
