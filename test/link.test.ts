@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+	AllPeople,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	type EpochMs,
@@ -33,6 +34,7 @@ import iroh from "@number0/iroh";
 import { Connector, pair, SIGN_IN } from "../connector/connector.mjs";
 import { Announcement, Announcements } from "../contract.server.ts";
 import { LinkKind } from "../contract.ts";
+import { MyDevices } from "../own.ts";
 import { irohLinkPlugin } from "../plugin.ts";
 import { SETTLE_MS } from "../turns.ts";
 
@@ -327,6 +329,105 @@ it("notifies a paired device's browser when a session's turn ends, and no longer
 	} finally {
 		globalThis.fetch = real;
 	}
+});
+
+/** Runs `fn` on the devices of `as`, as their page holds them. */
+const mine = <T>(
+	as: PiRoamPrincipal,
+	fn: (own: Awaited<ReturnType<typeof ownOf>>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
+) => t.host.root(async (ctx) => fn(await ownOf(ctx), ctx), context, { principal: as });
+const ownOf = (ctx: Ctx<PiRoamPrincipal>) => ctx.get(MyDevices, {});
+
+const codeOf = (as: PiRoamPrincipal) => mine(as, async (own, ctx) => (await own.pair({}, ctx)).code);
+const idOfState = (state: { secretKey: string }) =>
+	iroh.SecretKey.fromBytes(Buffer.from(state.secretKey, "hex")).public().toString();
+const whoIs = (token: string) => t.host.root(async (ctx) => (await ctx.get(SignIns, {})).verify(token, ctx), context);
+const personOf = (as: PiRoamPrincipal) => (as as { person: PersonId }).person;
+
+it("signs a person's own device in as them, and never as the owner", async () => {
+	const cleo = await person(t, { name: "Cleo", in: [pi], role: "editor" }, context);
+	const dan = await person(t, { name: "Dan", in: [pi], role: "admin" }, context);
+	await assert.rejects(codeOf(cleo), "an owner has to let people first");
+	await managing(dan, (link, ctx) => assert.rejects(link.setPeople({ on: true }, ctx)) as Promise<void>);
+	await managing(me, (link, ctx) => link.setPeople({ on: true }, ctx));
+
+	// Two people pairing at once: neither's code ends the other's.
+	const code = await codeOf(cleo);
+	const dansCode = await codeOf(dan);
+	const state = await pair(code, { name: "Cleo's phone", port: 0 });
+	const dans = await pair(dansCode, { name: "Dan's phone", port: 0 });
+	const id = idOfState(state);
+	const { connector, base } = await connected(state);
+	const { status, token } = await signIn(base);
+	assert.equal(status, 200);
+	const who = await whoIs(token);
+	assert.ok(who?.kind === "person");
+	assert.equal(who.person, personOf(cleo));
+
+	await mine(cleo, async (own, ctx) => {
+		const seen = await until(own.devices, (all) => all.some((d) => d.connected), within("connected", ctx));
+		assert.deepEqual(
+			seen.map((device) => [device.id, device.name]),
+			[[id, "Cleo's phone"]],
+			"their own alone",
+		);
+		await own.remove({ device: idOfState(dans) }, ctx);
+	});
+	await managing(me, async (link) => {
+		assert.deepEqual(link.peopleDevices.value.map((d) => d.person).sort(), [personOf(cleo), personOf(dan)].sort());
+		assert.ok(!link.devices.value.some((device) => device.id === id), "not the owner's");
+	});
+	await assert.rejects(
+		managing(who, async () => {}),
+		"the owner's devices, and notifications of everyone's sessions, are out of reach",
+	);
+
+	await managing(me, (link, ctx) => link.setPeople({ on: false }, ctx));
+	await connector.ended;
+	assert.equal((await fetch(base + SIGN_IN)).status, 502, "nothing gets through while people's are off");
+	await managing(me, (link, ctx) => link.setPeople({ on: true }, ctx));
+	const back = await connected(state);
+	assert.equal((await signIn(back.base)).status, 200, "still paired");
+
+	await mine(cleo, (own, ctx) => own.remove({ device: id }, ctx));
+	assert.match(await back.connector.ended, /no longer knows/);
+	assert.equal(await whoIs(token), null, "its sign-in ended");
+});
+
+it("keeps nothing of the owner on a device paired again as someone else", async () => {
+	const eve = await person(t, { name: "Eve", in: [pi], role: "viewer" }, context);
+	const state = await pair(await newCode(), { name: "Old phone", port: 0 });
+	const id = idOfState(state);
+	const first = await connected(state);
+	const owners = (await signIn(first.base)).token;
+	await pair(await codeOf(eve), { name: "Eve's phone", port: 0, secretKey: state.secretKey });
+	assert.equal(await whoIs(owners), null, "the owner's sign-in ended");
+	await first.connector.ended;
+	const now = await connected(state);
+	const who = await whoIs((await signIn(now.base)).token);
+	assert.ok(who?.kind === "person");
+	assert.equal(who.person, personOf(eve));
+	await managing(me, async (link) => {
+		assert.ok(!link.devices.value.some((device) => device.id === id));
+		assert.ok(link.peopleDevices.value.some((device) => device.id === id));
+	});
+
+	await t.host.root(
+		async (ctx) => (await ctx.get(AllPeople, {})).removePerson({ person: personOf(eve) }, ctx),
+		context,
+		{ principal: me },
+	);
+	assert.match(await now.connector.ended, /no longer knows/);
+	await managing(me, async (link) =>
+		assert.ok(!link.peopleDevices.value.some((device) => device.id === id), "unpaired with its person"),
+	);
+});
+
+it("stops a person at their fifth device", async () => {
+	const flo = await person(t, { name: "Flo", in: [pi], role: "viewer" }, context);
+	for (let i = 0; i < 5; i++) await pair(await codeOf(flo), { name: `Device ${i}`, port: 0 });
+	await assert.rejects(codeOf(flo));
+	await newCode();
 });
 
 it("lets in no device that never paired", async () => {

@@ -9,8 +9,16 @@ import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import type { ThingSettingsProps } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { useState } from "react";
-import { type Browser, type Device, LinkKind, type LinkStatus, type ThisDevice } from "../contract.ts";
+import {
+	type Browser,
+	type Device,
+	LinkKind,
+	type LinkStatus,
+	type PersonDevice,
+	type ThisDevice,
+} from "../contract.ts";
 import { LinkSettings, type SETTINGS_READ } from "../link-settings.tsx";
+import { DevicesOf, MyDevices } from "../my-devices.tsx";
 import { OpenSessionHold } from "../open-session.ts";
 
 type Props = ThingSettingsProps<typeof LinkKind, typeof SETTINGS_READ>;
@@ -24,10 +32,12 @@ type SettingsProps = {
 	readonly readOnly: boolean;
 	readonly device: ThisDevice;
 	readonly subscribed: (Browser | null)[];
+	readonly others?: readonly PersonDevice[];
 };
 
 /** The part on a link held in the page: a real one would start iroh, and only a paired device's page has a device. */
-function Settings({ readOnly, device, subscribed }: SettingsProps) {
+function Settings({ readOnly, device, subscribed, others = [] }: SettingsProps) {
+	const [people, setPeople] = useState(false);
 	const [on, setOn] = useState(false);
 	const [notify, setNotify] = useState(false);
 	const [devices, setDevices] = useState<readonly Device[]>([PHONE]);
@@ -36,12 +46,21 @@ function Settings({ readOnly, device, subscribed }: SettingsProps) {
 		setOn: async (args: { on: boolean }) => setOn(args.on),
 		pair: async () => ({ code: "endpointabc.secret", expiresAt: 0 as EpochMs }),
 		remove: async (args: { device: string }) => setDevices((all) => all.filter(({ id }) => id !== args.device)),
+		setPeople: async (args: { on: boolean }) => setPeople(args.on),
 		setNotify: async (args: { on: boolean }) => setNotify(args.on),
 		thisDevice: async () => device,
 		subscribe: async (browser: Browser) => void subscribed.push(browser),
 		unsubscribe: async () => void subscribed.push(null),
 	};
-	const data = { on, status, devices, phonePage: "https://link.example/#pair=", notify };
+	const data = {
+		on,
+		status,
+		devices,
+		phonePage: "https://link.example/#pair=",
+		notify,
+		people,
+		peopleDevices: others,
+	};
 	const held = { data, can: { manage } } as unknown as Props["held"];
 	return <LinkSettings held={held} readOnly={readOnly} kept={null} route={NO_ROUTE} thing={link} workspace={pi} />;
 }
@@ -193,4 +212,56 @@ it("goes to a tapped notification's session in the open tab, and nowhere else", 
 	ask("/at/w/w1/t/t1/-/42?view=acme.cam.camera");
 	assert.deepEqual(answers, [true, true]);
 	assert.equal(location.pathname + location.search, "/at/w/w1/t/t1/-/42?view=acme.cam.camera");
+});
+
+it("lets an owner turn on people's own devices, and names whose each is", async () => {
+	const { screen, user, render, person, name } = await componentPage({ as: "owner" });
+	const others = [{ ...PHONE, name: "Tablet", person }];
+	render(
+		<Settings
+			device={{ device: null, key: null, endpoint: null }}
+			others={others}
+			readOnly={false}
+			subscribed={[]}
+		/>,
+	);
+	const people = await screen.findByRole("switch", { name: /^Let people connect/ });
+	await user.click(people);
+	await waitFor(() => assert.equal(people.getAttribute("aria-checked"), "true"));
+	await screen.findByText("Tablet");
+	await screen.findByText((text) => text.startsWith(`${name} · Connected`));
+});
+
+type Mine = Parameters<typeof DevicesOf>[0]["held"];
+
+it("gives a person a link for this device, a code for another phone and a command for a computer", async () => {
+	const { screen, user, render } = await componentPage({ as: "outsider" });
+	const removed: string[] = [];
+	const plain = {
+		pair: async () => ({ code: "endpointabc.secret", expiresAt: 0 as EpochMs }),
+		remove: async ({ device }: { device: string }) => void removed.push(device),
+	};
+	const data = { open: true, devices: [PHONE], phonePage: "https://link.example/#pair=" };
+	render(<DevicesOf held={{ data, can: {}, plain } as unknown as Mine} />);
+	await user.click(await screen.findByRole("button", { name: "Connect a device" }));
+	const here = await screen.findByRole("link", { name: "Connect this device" });
+	assert.equal(here.getAttribute("href"), "https://link.example/#pair=endpointabc.secret");
+	await screen.findByRole("img", { name: "Pairing code for a phone" });
+	await screen.findByText("pi-iroh pair endpointabc.secret");
+	await user.click(screen.getByRole("button", { name: "Remove Phone" }));
+	await user.click(await screen.findByRole("button", { name: "Remove" }));
+	await waitFor(() => assert.deepEqual(removed, [PHONE.id]));
+});
+
+it("offers a person nothing to press while an owner hasn't let them", async () => {
+	const { screen, render } = await componentPage({ as: "outsider" });
+	render(<MyDevices />);
+	await screen.findByText(/^Not available now/);
+	assert.equal(screen.queryByRole("button", { name: "Connect a device" }), null);
+});
+
+it("sends an owner to the link's own settings", async () => {
+	const { screen, render } = await componentPage({ as: "owner" });
+	render(<MyDevices />);
+	await screen.findByText(/^You are an owner/);
 });

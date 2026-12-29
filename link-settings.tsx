@@ -1,11 +1,8 @@
 // The link's Settings part: its switch and how it stands, the notifications, the paired devices, and a one-time command pairing another.
 
-import { Button, IconButton, Stack, Text } from "@earendil-works/elanor-react";
+import { Button, Stack, Text } from "@earendil-works/elanor-react";
 import {
-	CloseIcon,
-	ConfirmPopover,
 	ErrorLine,
-	PublicIcon,
 	RowHeading,
 	RowList,
 	RowNote,
@@ -13,19 +10,20 @@ import {
 	type ThingSettingsProps,
 	useAction,
 	useMessages,
-	ValueRow,
+	usePerson,
 } from "@earendil-works/pi-roam/v1/web";
 import { QrCode } from "@earendil-works/pi-roam/v1/web/things";
 import { useState } from "react";
-import type { LinkKind } from "./contract.ts";
+import type { LinkKind, PersonDevice } from "./contract.ts";
+import { DeviceRow } from "./device-row.tsx";
 import { messages } from "./messages.ts";
 import { NotifySettings } from "./notify-settings.tsx";
 
 /** What the part reads: its registration's `read` (`web.tsx`). */
-export const SETTINGS_READ = ["on", "status", "devices", "phonePage", "notify"] as const;
+export const SETTINGS_READ = ["on", "status", "devices", "phonePage", "notify", "people", "peopleDevices"] as const;
 
 export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkKind, typeof SETTINGS_READ>) {
-	const { on, status, devices, phonePage, notify } = held.data;
+	const { on, status, devices, phonePage, notify, people, peopleDevices } = held.data;
 	const manage = readOnly ? undefined : held.can.manage;
 	const action = useAction(held);
 	const { t } = useMessages(messages);
@@ -75,32 +73,8 @@ export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkK
 			<RowHeading>{t("devices")}</RowHeading>
 			{devices.length === 0 ? <RowNote>{t("none")}</RowNote> : null}
 			<RowList>
-				{devices.map(({ id, name, connected }) => (
-					<ValueRow
-						key={id}
-						data={{ "data-iroh-link-device": id }}
-						Icon={PublicIcon}
-						label={name}
-						description={`${t(connected ? "connected" : "notConnected")} · ${id.slice(0, 10)}`}
-						control={
-							manage === undefined ? undefined : (
-								<ConfirmPopover
-									data={{ "data-iroh-link-remove": id }}
-									trigger={
-										<IconButton aria-label={t("remove", name)} semantic="negative">
-											<CloseIcon />
-										</IconButton>
-									}
-									title={t("removeTitle", name)}
-									text={t("removeText")}
-									act={t("removeAct")}
-									onConfirm={async (ctx) => {
-										await manage.remove({ device: id }, ctx);
-									}}
-								/>
-							)
-						}
-					/>
+				{devices.map((device) => (
+					<DeviceRow key={device.id} device={device} remove={manage?.remove} />
 				))}
 			</RowList>
 			{manage !== undefined && running ? (
@@ -138,7 +112,45 @@ export function LinkSettings({ held, readOnly }: ThingSettingsProps<typeof LinkK
 					</Button>
 				</Stack>
 			) : null}
+			<RowList>
+				<SwitchRow
+					checked={people}
+					data={{ "data-iroh-link-people": "" }}
+					description={t("peopleHelp")}
+					disabled={action.pending}
+					label={t("people")}
+					onChange={
+						manage === undefined ? undefined : (on) => void action.run((ctx) => manage.setPeople({ on }, ctx))
+					}
+				/>
+			</RowList>
+			{peopleDevices.length === 0 ? null : (
+				<>
+					<RowHeading>{t("peopleDevices")}</RowHeading>
+					<RowList>
+						{peopleDevices.map((device) => (
+							<PersonDeviceRow key={device.id} device={device} remove={manage?.remove} />
+						))}
+					</RowList>
+				</>
+			)}
 			<ErrorLine text={action.error} />
 		</Stack>
+	);
+}
+
+const INFO = ["info"] as const;
+
+/** Another person's device, with their name once it is known. */
+function PersonDeviceRow({
+	device,
+	remove,
+}: {
+	readonly device: PersonDevice;
+	readonly remove: Parameters<typeof DeviceRow>[0]["remove"];
+}) {
+	const hold = usePerson(device.person, INFO);
+	return (
+		<DeviceRow device={device} remove={remove} whose={hold.kind === "ready" ? hold.held.data.info.name : undefined} />
 	);
 }

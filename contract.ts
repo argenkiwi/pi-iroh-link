@@ -1,12 +1,29 @@
 // The Iroh link (`leandro.iroh-link.link`), one per Pi: its switch, how it stands, its paired devices. People's alone
-// (no agent holds it), and every change is an owner's, since a paired device comes in as the owner.
+// (no agent holds it), and every change is an owner's, since a device paired here comes in as the owner. Other people pair
+// their own through `MyDevices` (`own.ts`).
 
-import { arr, bool, EpochMs, method, nul, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	EpochMs,
+	method,
+	nul,
+	obj,
+	oneOf,
+	opt,
+	PersonId,
+	type Static,
+	str,
+	union,
+} from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { irohLinkPlugin } from "./plugin.ts";
 
-/** At most this many paired devices. */
+/** At most this many paired devices of the owner's, and as many of everyone else's together. */
 export const DEVICES_MAX = 32;
+
+/** At most this many paired devices of one person who is no owner. */
+export const PERSON_DEVICES_MAX = 5;
 
 /** A device's id: its iroh public key. */
 export const DeviceId = str({ pattern: "^[0-9a-f]{64}$" });
@@ -16,6 +33,18 @@ export const Device = obj({ id: DeviceId, name: str({ max: 100 }), pairedAt: Epo
 
 /** A paired device (see `Device`). */
 export type Device = Static<typeof Device>;
+
+/** Another person's paired device: it comes in as `person`. */
+export const PersonDevice = obj({
+	id: DeviceId,
+	name: str({ max: 100 }),
+	pairedAt: EpochMs,
+	connected: bool(),
+	person: PersonId,
+});
+
+/** Another person's paired device (see `PersonDevice`). */
+export type PersonDevice = Static<typeof PersonDevice>;
 
 /** How the link stands: `local` is up without a relay so far; `failed` says why in `detail` and tries again. */
 export const LinkStatus = obj({ state: oneOf("off", "starting", "local", "online", "failed"), detail: opt(str()) });
@@ -71,8 +100,8 @@ const LinkKindV1 = irohLinkPlugin.thing("link", {
 	},
 });
 
-/** The Iroh link: since version 2 also the notifications on its devices. */
-export const LinkKind = LinkKindV1.evolve((edit) =>
+/** The Iroh link as version 0.3 had it: also the notifications on its devices. */
+const LinkKindV2 = LinkKindV1.evolve((edit) =>
 	edit
 		.addState("notify", bool())
 		/** Turns the notifications on every device on or off. */
@@ -86,6 +115,23 @@ export const LinkKind = LinkKindV1.evolve((edit) =>
 			gives: [
 				...(["on", "status", "devices", "phonePage", "setOn", "pair", "remove"] as const),
 				...(["notify", "setNotify", "thisDevice", "subscribe", "unsubscribe"] as const),
+			],
+		}),
+);
+
+/** The Iroh link: since version 3 also other people's devices; `devices` are the owner's alone. */
+export const LinkKind = LinkKindV2.evolve((edit) =>
+	edit
+		/** Whether people may pair devices of their own, and those connect. */
+		.addState("people", bool())
+		.addState("peopleDevices", arr(PersonDevice, { max: DEVICES_MAX }))
+		/** Lets people's own devices in or not; not, they are disconnected and stay paired. */
+		.addMethod("setPeople", obj({ on: bool() }), nul())
+		.changeTick("manage", {
+			gives: [
+				...(["on", "status", "devices", "phonePage", "setOn", "pair", "remove"] as const),
+				...(["notify", "setNotify", "thisDevice", "subscribe", "unsubscribe"] as const),
+				...(["people", "peopleDevices", "setPeople"] as const),
 			],
 		}),
 );
